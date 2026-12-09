@@ -90,55 +90,57 @@ export function open(context) {
     const side = scan.side === 0 ? 'Front' : 'Back';
     const photo = retaking === scan.side ? null : scan.photos[scan.side];
     const url = photo ? URL.createObjectURL(photo.blob) : '';
-    screen('capture', `${topBar('Scan business card', 'Back to attendees')}
-    <main class="flow">
+    const backLabel = retaking !== null ? 'Cancel retake' : scan.side === 1 ? 'Back to front' :
+      scan.draft ? 'Back to contact review' : 'Back to attendees';
+    const upload = `<button id="choose-photo" class="icon-button capture-upload" type="button"
+      aria-label="Upload card photo" title="Upload card photo">${icon('upload')}</button>`;
+    screen('capture', `${topBar('Scan business card', backLabel, upload)}
+    <main class="flow capture-flow">
       <div class="steps" aria-label="Capture progress">
         <button type="button" data-step="0" ${scan.side === 0 ? 'aria-current="step"' : ''}>
-          ${scan.photos[0] ? icon('check') : '<span>1</span>'} Front
+          <span class="step-mark" aria-hidden="true">${scan.photos[0] ? icon('check') : '1'}</span> Front
         </button>
         <button type="button" data-step="1" ${scan.side === 1 ? 'aria-current="step"' : ''} ${!scan.photos[0] ? 'disabled' : ''}>
-          ${scan.photos[1] ? icon('check') : '<span>2</span>'} Back
+          <span class="step-mark" aria-hidden="true">${scan.photos[1] ? icon('check') : '2'}</span> Back
         </button>
       </div>
       <h1>${photo ? `${side} captured` : `Capture the ${side.toLowerCase()}`}</h1>
-      <p class="flow-hint" id="camera-hint">${photo ? 'Check that the text is sharp and the entire card is visible.' : 'Place the card on a flat surface and fit it inside the frame.'}</p>
-      <div class="camera-frame" id="camera-frame">
-        ${photo ? `<img src="${esc(url)}" alt="${side} of the business card">` : `
-          <video id="camera-video" autoplay playsinline muted hidden></video>
-          <div class="camera-placeholder" id="camera-placeholder">${icon('scan')}</div>
-          <div class="viewfinder" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-          <svg class="card-outline" viewBox="0 0 224 162" preserveAspectRatio="none" aria-hidden="true" hidden>
-            <polygon vector-effect="non-scaling-stroke"></polygon>
-          </svg>`}
+      ${photo ? '' : '<p class="flow-hint" id="camera-hint">Place the card on a flat surface and fit it inside the frame.</p>'}
+      <div class="capture-preview${photo ? ' capture-preview-ready' : ''}">
+        <div class="camera-frame" id="camera-frame">
+          ${photo ? `<img src="${esc(url)}" alt="${side} of the business card">` : `
+            <video id="camera-video" autoplay playsinline muted hidden></video>
+            <div class="camera-placeholder" id="camera-placeholder">${icon('scan')}</div>
+            <div class="viewfinder" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+            <svg class="card-outline" viewBox="0 0 224 162" preserveAspectRatio="none" aria-hidden="true" hidden>
+              <polygon vector-effect="non-scaling-stroke"></polygon>
+            </svg>`}
+        </div>
+        ${photo ? `<button id="retake" type="button" class="button capture-retake"
+          aria-label="Retake ${side.toLowerCase()}">${icon('retake')} Retake</button>` : ''}
       </div>
       <p id="capture-status" class="status" role="status" hidden></p>
       <div class="capture-actions">
-        ${photo ? `<button id="capture-next" type="button" class="button primary full">${scan.side === 0 ? 'Continue to back' : 'Read card'}</button>
-          <button id="retake" type="button" class="button secondary full">${icon('camera')} Retake ${side.toLowerCase()}</button>` : `
-          <button id="camera" type="button" class="button primary full">${icon('camera')} Open camera</button>
-          <button id="choose-photo" class="button secondary full" type="button">${icon('photo')} Choose a photo</button>
-          ${scan.side === 1 && retaking === null ? '<button id="capture-next" type="button" class="text-button full">Skip blank back</button>' : ''}`}
-        <input id="native-camera" type="file" accept="image/*" capture="environment" hidden>
-        <input id="photo-file" type="file" accept="image/*" hidden>
+        ${photo ? `<button id="capture-next" type="button" class="button primary full capture-primary">${scan.side === 0 ? 'Continue to back' : 'Read card'}</button>` : `
+          <button id="camera" type="button" class="button primary full capture-primary">${icon('camera')} Open camera</button>
+          ${scan.side === 1 && retaking === null ? '<button id="capture-next" type="button" class="text-button full">Skip blank back</button>' : ''}
+          ${retaking !== null ? '<button class="text-button full" id="cancel-retake" type="button">Keep previous photo</button>' : ''}`}
       </div>
-      <div class="capture-alternatives">
-        ${retaking !== null ? '<button class="text-button" id="cancel-retake" type="button">Keep previous photo</button>' : ''}
-        <button class="text-button" id="manual" type="button">${scan.draft ? 'Return to preview' : 'Enter details manually'}</button>
-      </div>
+      <input id="native-camera" type="file" accept="image/*" capture="environment" hidden>
+      <input id="photo-file" type="file" accept="image/*" hidden>
     </main>`, clearFrame);
     active = true;
     previewUrl = url;
 
     const present = () => active && version === renderId;
     const status = root.querySelector('#capture-status');
-    const actions = root.querySelector('.capture-actions');
-    const buttons = [...actions.querySelectorAll('button'), ...root.querySelectorAll('.steps button:not(:disabled)'),
-      ...root.querySelectorAll('.capture-alternatives button')];
+    const picker = root.querySelector('#choose-photo');
+    const buttons = [picker, ...root.querySelectorAll('.capture-flow button')];
     let processing = false;
     const lock = (button, label) => {
       processing = true;
       const enabled = buttons.filter(item => !item.disabled);
-      const done = busy(button, label);
+      const done = button ? busy(button, label) : () => {};
       enabled.forEach(item => { item.disabled = true; });
       return () => {
         processing = false;
@@ -173,6 +175,7 @@ export function open(context) {
     async function savePhoto(getPhoto, button) {
       if (processing) return;
       const done = lock(button, 'Preparing photo…');
+      setStatus(status, 'Preparing photo…', 'info');
       try {
         const prepared = await getPhoto();
         if (!present()) return;
@@ -193,8 +196,13 @@ export function open(context) {
     root.querySelector('#cancel-retake')?.addEventListener('click', cancelRetake);
     root.querySelector('#screen-back').addEventListener('click', () => {
       if (retaking !== null) cancelRetake();
-      else if (scan.draft) edit(scan.draft);
-      else back();
+      else if (scan.side === 1) {
+        scan.side = 0;
+        render();
+      } else if (scan.draft) {
+        clearFrame();
+        edit(scan.draft);
+      } else back();
     });
     root.querySelectorAll('[data-step]').forEach(button => button.addEventListener('click', () => {
       retaking = null;
@@ -218,7 +226,6 @@ export function open(context) {
     const hint = root.querySelector('#camera-hint');
     const native = root.querySelector('#native-camera');
     const photoInput = root.querySelector('#photo-file');
-    const picker = root.querySelector('#choose-photo');
     let nativeOnly = !navigator.mediaDevices?.getUserMedia;
     let opening = false;
 
@@ -241,7 +248,7 @@ export function open(context) {
       if (opening || processing) return;
       if (nativeOnly) {
         cameraLabel('Use phone camera');
-        setStatus(status, 'Use your phone camera or choose an existing photo.', 'info');
+        setStatus(status, 'Use your phone camera or upload a photo.', 'info');
         return;
       }
       opening = true;
@@ -258,7 +265,7 @@ export function open(context) {
         acquired.getVideoTracks()[0]?.addEventListener('ended', () => {
           if (!present() || stream !== acquired) return;
           pausePreview();
-          setStatus(status, 'The camera stopped. Open it again or choose a photo.', 'info');
+          setStatus(status, 'The camera stopped. Open it again or upload a photo.', 'info');
         }, { once: true });
         video.muted = true;
         video.srcObject = stream;
@@ -274,8 +281,8 @@ export function open(context) {
         nativeOnly = true;
         pausePreview();
         setStatus(status, error.name === 'NotAllowedError'
-          ? 'Camera access is blocked. Allow it in your browser settings or choose a photo.'
-          : 'Camera preview is unavailable. Use your phone camera or choose a photo.', 'info');
+          ? 'Camera access is blocked. Allow it in your browser settings or upload a photo.'
+          : 'Camera preview is unavailable. Use your phone camera or upload a photo.', 'info');
       } finally {
         opening = false;
         done();
@@ -283,11 +290,11 @@ export function open(context) {
       }
     }
 
-    picker?.addEventListener('click', () => photoInput.click());
+    picker.addEventListener('click', () => photoInput.click());
     [native, photoInput].forEach(input => input.addEventListener('change', () => {
       const file = input.files?.[0];
       input.value = '';
-      if (file) savePhoto(() => prepareFile(file), input === native ? camera : picker);
+      if (file) savePhoto(() => prepareFile(file), input === native ? camera : null);
     }));
 
     camera?.addEventListener('click', () => {
@@ -297,7 +304,6 @@ export function open(context) {
       openCamera();
     });
     if (camera) openCamera();
-    root.querySelector('#manual').addEventListener('click', () => edit(scan.draft ?? { scan, contact: {} }));
   }
 
   render();

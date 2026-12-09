@@ -38,7 +38,7 @@ function login(message = '') {
       <div class="login-intro"><h2>Sign in to Webingo</h2><p>Use your mobile number to open your event contacts.</p></div>
       <form id="login-form">
         <label for="login-phone">Mobile number</label>
-        <div class="phone-input">${icon('call')}<input type="tel" id="login-phone" name="phone" autocomplete="tel" placeholder="+91 98765 43210" required maxlength="50"></div>
+        <div class="phone-input">${icon('call')}<input type="tel" id="login-phone" name="phone" autocomplete="tel" placeholder="98765 43210" required maxlength="50"></div>
         <p id="login-error" class="status" role="status" hidden></p>
         <button class="button primary full" type="submit">Continue</button>
       </form>

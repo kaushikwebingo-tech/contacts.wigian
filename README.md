@@ -25,7 +25,7 @@ The Gemini adapter makes one structured request for both photos. The 11za adapte
 
 ## Live Gemini testing
 
-Set `GEMINI_API_KEY` in the server environment and restart the app. **Read card** calls Gemini with the captured or selected photos in both local and production modes. If the key is missing or no text is readable, the scanner offers a retry or manual entry. Set `GEMINI_MODEL` to override the default `gemini-3.1-flash-lite`.
+Set `GEMINI_API_KEY` in the server environment and restart the app. **Read card** calls Gemini with the captured or selected photos in both local and production modes. If the key is missing or no text is readable, the scanner shows an error and keeps the photos for retry. Use **Retake** or the upload icon to replace a photo. Set `GEMINI_MODEL` to override the default `gemini-3.1-flash-lite`.
 
 Tap **Scan card** to start the live camera. The first visit may prompt for camera permission. The red outline runs on the phone during the live preview. Use a flat surface and contrasting background. Tap **Take photo** after the outline settles. The app crops with a margin around the detected card and captures the full visible preview when detection is uncertain. The device's native camera fallback and file picker use the photo supplied by the phone.
 

@@ -9,6 +9,8 @@ const paths = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   camera: '<path d="M4 7h4l2-3h4l2 3h4a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="3"/>',
   photo: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m3 17 5-5 4 4 3-3 6 6"/>',
+  retake: '<path d="M3 11a9 9 0 1 1 2.5 7.2M3 5v6h6"/>',
+  upload: '<path d="M12 15V3m-4 4 4-4 4 4M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
   call: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 18.5 18.5 0 0 1-8-2.8 18.2 18.2 0 0 1-5.6-5.6 18.5 18.5 0 0 1-2.8-8A2 2 0 0 1 5.4 3h3a2 2 0 0 1 2 1.7l.6 3a2 2 0 0 1-.5 2.1l-1.2 1.3a14 14 0 0 0 4.7 4.7l1.3-1.2a2 2 0 0 1 2.1-.5l3 .6a2 2 0 0 1 1.6 2.2Z"/>',
   whatsapp: '<path d="M20.5 11.7a8.6 8.6 0 0 1-12.8 7.5L4 20l.9-3.5a8.7 8.7 0 1 1 15.6-4.8Z"/><path d="m8.5 8.3 1 .1 1 2-1 .8c.6 1.3 1.6 2.3 3.1 2.9l.8-1 2 .9v.8c-.2 1-1.5 1.3-2.9.9-2.5-.7-4.6-2.8-5.3-5.2-.3-1.2.2-2.2 1.3-2.2Z"/>',
@@ -44,9 +46,9 @@ export const artwork = `<div class="card-art" aria-hidden="true">
   <div class="art-frame"><i></i><i></i><i></i><i></i><b></b></div>
 </div>`;
 
-export function topBar(title, backLabel = 'Back') {
+export function topBar(title, backLabel = 'Back', action = '<span class="topbar-spacer" aria-hidden="true"></span>') {
   return `<header class="topbar"><button class="icon-button" id="screen-back" type="button" aria-label="${esc(backLabel)}">${icon('back')}</button>
-    <div>${esc(title)}</div><span class="topbar-spacer" aria-hidden="true"></span></header>`;
+    <div>${esc(title)}</div>${action}</header>`;
 }
 
 export async function api(route, { method = 'GET', body, signal } = {}) {

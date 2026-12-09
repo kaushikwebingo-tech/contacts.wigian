@@ -44,7 +44,7 @@ export function createExtractor({ env = process.env, fetcher = fetch } = {}) {
     parts.push({ text: 'Front of card' }, photo(body.front));
     if (body.back) parts.push({ text: 'Back of card' }, photo(body.back));
     if (!key || !/^[a-zA-Z0-9_.-]+$/.test(model)) {
-      throw new HttpError(503, 'Card reading is not configured. You can still enter the details yourself.');
+      throw new HttpError(503, 'Card reading is unavailable because Gemini is not configured.');
     }
     let result;
     try {
@@ -60,10 +60,10 @@ export function createExtractor({ env = process.env, fetcher = fetch } = {}) {
       if (!response.ok) {
         await response.body?.cancel();
         if (response.status === 429) {
-          throw new HttpError(429, 'The card reader reached its Gemini quota. Try again later or enter the details manually.', 'gemini_quota');
+          throw new HttpError(429, 'The card reader reached its Gemini quota. Try again later.', 'gemini_quota');
         }
         if (response.status === 401 || response.status === 403 || response.status === 404) {
-          throw new HttpError(503, 'The Gemini key or model is unavailable. You can still enter the details manually.', 'gemini_unavailable');
+          throw new HttpError(503, 'The Gemini key or model is unavailable.', 'gemini_unavailable');
         }
         throw new Error('Gemini request failed');
       }
@@ -72,11 +72,11 @@ export function createExtractor({ env = process.env, fetcher = fetch } = {}) {
       result = JSON.parse(segments.filter(part => !part.thought).map(part => part.text ?? '').join(''));
     } catch (error) {
       if (error instanceof HttpError) throw error;
-      throw new HttpError(502, 'Couldn’t read this card. Try again or enter the details yourself.');
+      throw new HttpError(502, 'Couldn’t read this card. Retry the scan, retake the photo, or upload a clearer one.');
     }
     const contact = cleanContact(result);
     if (!Object.values(contact).some(value => value?.length)) {
-      throw new HttpError(422, 'No clear text was found. Retake the photos or enter the details yourself.');
+      throw new HttpError(422, 'No clear text was found. Retake the photos or upload clearer ones.');
     }
     return contact;
   };
