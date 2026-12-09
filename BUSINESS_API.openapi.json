@@ -1,0 +1,1086 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Webingo Event Contacts Business API",
+    "version": "1.0.0",
+    "description": "Server-to-server endpoints for the business backend. The project API_CONTRACT.md contains the deployment handoff and app-owned routes."
+  },
+  "servers": [
+    {
+      "url": "https://api.example.com",
+      "description": "Replace with the actual business API base URL."
+    }
+  ],
+  "security": [
+    {
+      "ServiceToken": []
+    }
+  ],
+  "paths": {
+    "/v1/staff/profile/check": {
+      "post": {
+        "operationId": "checkStaffProfile",
+        "summary": "Look up an active staff profile by mobile number",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileCheckRequest"
+              },
+              "example": {
+                "phone": "+919876501000"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Staff has an active event. The profile name supplies the WhatsApp sender.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileCheckResponse"
+                },
+                "example": {
+                  "profile": {
+                    "id": "staff_001",
+                    "name": "Rishav Sadhu",
+                    "phone": "+919876501000",
+                    "eventId": "event_001",
+                    "event": "Webingo Partner Meet"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown staff mobile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Staff profile not found.",
+                  "code": "profile_not_found"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Service authentication failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Invalid service token.",
+                  "code": "invalid_service_token"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Staff access denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This staff member has no access to this event.",
+                  "code": "event_access_denied"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request fields are missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Check the request fields.",
+                  "code": "invalid_request"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary service outage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "The service is temporarily unavailable.",
+                  "code": "service_unavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/contacts": {
+      "get": {
+        "operationId": "listContacts",
+        "summary": "List or find attendees within the staff and event scope",
+        "description": "List newest first with a stable ID tie-breaker. Use contactId for an exact lookup. Ignore pagination on exact-ID requests.",
+        "parameters": [
+          {
+            "name": "staffId",
+            "in": "query",
+            "description": "Registered staff ID.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          },
+          {
+            "name": "eventId",
+            "in": "query",
+            "description": "Active event ID for this staff member.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum contacts per page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            },
+            "required": false
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor returned by the preceding page.",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "contactId",
+            "in": "query",
+            "description": "Exact contact ID, scoped to staff and event.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped contacts. Exact-ID lookup returns zero or one record and a null cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactList"
+                },
+                "examples": {
+                  "results": {
+                    "value": {
+                      "contacts": [
+                        {
+                          "id": "contact_001",
+                          "created": "2026-12-09T06:30:00.000Z",
+                          "name": "Mira Sen",
+                          "role": "Creative Director",
+                          "company": "Paper & Pine Studio",
+                          "phones": [
+                            {
+                              "label": "Mobile",
+                              "number": "+91 98765 01040",
+                              "type": "mobile",
+                              "e164": "+919876501040",
+                              "extension": ""
+                            },
+                            {
+                              "label": "Office",
+                              "number": "+91 33 4000 1040",
+                              "type": "landline",
+                              "e164": "+913340001040",
+                              "extension": ""
+                            }
+                          ],
+                          "addresses": [
+                            {
+                              "label": "Studio",
+                              "value": "24 Camac Street, Kolkata 700016"
+                            },
+                            {
+                              "label": "Office",
+                              "value": "18 Park Street, Kolkata 700016"
+                            }
+                          ],
+                          "emails": [
+                            "mira@example.com"
+                          ],
+                          "websites": [
+                            "paperandpine.example"
+                          ],
+                          "extras": [
+                            {
+                              "label": "Instagram",
+                              "value": "@paperandpine"
+                            }
+                          ],
+                          "remark": "Interested in a demo next week.",
+                          "media": {
+                            "front": {
+                              "id": "imagekit-file-id-1",
+                              "path": "/webingo-event-media/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/front.jpg",
+                              "type": "image/jpeg",
+                              "size": 148212
+                            },
+                            "voice": {
+                              "id": "imagekit-file-id-2",
+                              "path": "/webingo-event-media/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/voice.webm",
+                              "type": "audio/webm",
+                              "size": 52922
+                            }
+                          }
+                        }
+                      ],
+                      "nextCursor": null
+                    }
+                  },
+                  "empty": {
+                    "value": {
+                      "contacts": [],
+                      "nextCursor": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Service authentication failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Invalid service token.",
+                  "code": "invalid_service_token"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Staff access denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This staff member has no access to this event.",
+                  "code": "event_access_denied"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request fields are missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Check the request fields.",
+                  "code": "invalid_request"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary service outage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "The service is temporarily unavailable.",
+                  "code": "service_unavailable"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "saveContact",
+        "summary": "Save a reviewed attendee once",
+        "description": "Scope the idempotency key by staff and event and commit it atomically with the contact. Media entries refer to already-uploaded private ImageKit files.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "example": "3fb8ae50-39cb-4c83-a6b0-f27dfc398aa0"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveContactRequest"
+              },
+              "example": {
+                "staffId": "staff_001",
+                "eventId": "event_001",
+                "contact": {
+                  "name": "Mira Sen",
+                  "role": "Creative Director",
+                  "company": "Paper & Pine Studio",
+                  "phones": [
+                    {
+                      "label": "Mobile",
+                      "number": "+91 98765 01040",
+                      "type": "mobile",
+                      "e164": "+919876501040",
+                      "extension": ""
+                    },
+                    {
+                      "label": "Office",
+                      "number": "+91 33 4000 1040",
+                      "type": "landline",
+                      "e164": "+913340001040",
+                      "extension": ""
+                    }
+                  ],
+                  "addresses": [
+                    {
+                      "label": "Studio",
+                      "value": "24 Camac Street, Kolkata 700016"
+                    },
+                    {
+                      "label": "Office",
+                      "value": "18 Park Street, Kolkata 700016"
+                    }
+                  ],
+                  "emails": [
+                    "mira@example.com"
+                  ],
+                  "websites": [
+                    "paperandpine.example"
+                  ],
+                  "extras": [
+                    {
+                      "label": "Instagram",
+                      "value": "@paperandpine"
+                    }
+                  ],
+                  "remark": "Interested in a demo next week."
+                },
+                "media": {
+                  "front": {
+                    "id": "imagekit-file-id-1",
+                    "path": "/webingo-event-media/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/front.jpg",
+                    "type": "image/jpeg",
+                    "size": 148212
+                  },
+                  "voice": {
+                    "id": "imagekit-file-id-2",
+                    "path": "/webingo-event-media/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/voice.webm",
+                    "type": "audio/webm",
+                    "size": 52922
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "First successful save.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveContactResponse"
+                },
+                "example": {
+                  "contact": {
+                    "id": "contact_001",
+                    "created": "2026-12-09T06:30:00.000Z",
+                    "name": "Mira Sen",
+                    "role": "Creative Director",
+                    "company": "Paper & Pine Studio",
+                    "phones": [
+                      {
+                        "label": "Mobile",
+                        "number": "+91 98765 01040",
+                        "type": "mobile",
+                        "e164": "+919876501040",
+                        "extension": ""
+                      },
+                      {
+                        "label": "Office",
+                        "number": "+91 33 4000 1040",
+                        "type": "landline",
+                        "e164": "+913340001040",
+                        "extension": ""
+                      }
+                    ],
+                    "addresses": [
+                      {
+                        "label": "Studio",
+                        "value": "24 Camac Street, Kolkata 700016"
+                      },
+                      {
+                        "label": "Office",
+                        "value": "18 Park Street, Kolkata 700016"
+                      }
+                    ],
+                    "emails": [
+                      "mira@example.com"
+                    ],
+                    "websites": [
+                      "paperandpine.example"
+                    ],
+                    "extras": [
+                      {
+                        "label": "Instagram",
+                        "value": "@paperandpine"
+                      }
+                    ],
+                    "remark": "Interested in a demo next week.",
+                    "media": {
+                      "front": {
+                        "id": "imagekit-file-id-1",
+                        "path": "/webingo-event-media/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/front.jpg",
+                        "type": "image/jpeg",
+                        "size": 148212
+                      },
+                      "voice": {
+                        "id": "imagekit-file-id-2",
+                        "path": "/webingo-event-media/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/voice.webm",
+                        "type": "audio/webm",
+                        "size": 52922
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Replay of a successful save. Returns the same record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveContactResponse"
+                },
+                "example": {
+                  "contact": {
+                    "id": "contact_001",
+                    "created": "2026-12-09T06:30:00.000Z",
+                    "name": "Mira Sen",
+                    "role": "Creative Director",
+                    "company": "Paper & Pine Studio",
+                    "phones": [
+                      {
+                        "label": "Mobile",
+                        "number": "+91 98765 01040",
+                        "type": "mobile",
+                        "e164": "+919876501040",
+                        "extension": ""
+                      },
+                      {
+                        "label": "Office",
+                        "number": "+91 33 4000 1040",
+                        "type": "landline",
+                        "e164": "+913340001040",
+                        "extension": ""
+                      }
+                    ],
+                    "addresses": [
+                      {
+                        "label": "Studio",
+                        "value": "24 Camac Street, Kolkata 700016"
+                      },
+                      {
+                        "label": "Office",
+                        "value": "18 Park Street, Kolkata 700016"
+                      }
+                    ],
+                    "emails": [
+                      "mira@example.com"
+                    ],
+                    "websites": [
+                      "paperandpine.example"
+                    ],
+                    "extras": [
+                      {
+                        "label": "Instagram",
+                        "value": "@paperandpine"
+                      }
+                    ],
+                    "remark": "Interested in a demo next week.",
+                    "media": {
+                      "front": {
+                        "id": "imagekit-file-id-1",
+                        "path": "/webingo-event-media/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/front.jpg",
+                        "type": "image/jpeg",
+                        "size": 148212
+                      },
+                      "voice": {
+                        "id": "imagekit-file-id-2",
+                        "path": "/webingo-event-media/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/voice.webm",
+                        "type": "audio/webm",
+                        "size": 52922
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The key was reused with different data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This idempotency key was used for a different save.",
+                  "code": "idempotency_conflict"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Service authentication failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Invalid service token.",
+                  "code": "invalid_service_token"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Staff access denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This staff member has no access to this event.",
+                  "code": "event_access_denied"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request fields are missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Check the request fields.",
+                  "code": "invalid_request"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary service outage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "The service is temporarily unavailable.",
+                  "code": "service_unavailable"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ServiceToken": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "minLength": 1
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "error",
+          "code"
+        ]
+      },
+      "ProfileCheckRequest": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "pattern": "^\\+[1-9][0-9]{6,14}$"
+          }
+        },
+        "required": [
+          "phone"
+        ]
+      },
+      "StaffProfile": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "phone": {
+            "type": "string",
+            "pattern": "^\\+[1-9][0-9]{6,14}$"
+          },
+          "eventId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "event": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "phone",
+          "eventId",
+          "event"
+        ]
+      },
+      "ProfileCheckResponse": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "$ref": "#/components/schemas/StaffProfile"
+          }
+        },
+        "required": [
+          "profile"
+        ]
+      },
+      "Phone": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "number": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "mobile",
+              "landline",
+              "fax",
+              "unknown"
+            ]
+          },
+          "e164": {
+            "type": "string",
+            "pattern": "^(?:\\+[1-9][0-9]{6,14})?$"
+          },
+          "extension": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "number",
+          "type",
+          "e164",
+          "extension"
+        ]
+      },
+      "LabelValue": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ]
+      },
+      "MediaReferences": {
+        "type": "object",
+        "properties": {
+          "front": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^/webingo-event-media/[0-9a-f]{64}/front\\.jpg$"
+              },
+              "type": {
+                "type": "string",
+                "const": "image/jpeg"
+              }
+            },
+            "required": [
+              "id",
+              "size",
+              "path",
+              "type"
+            ]
+          },
+          "back": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^/webingo-event-media/[0-9a-f]{64}/back\\.jpg$"
+              },
+              "type": {
+                "type": "string",
+                "const": "image/jpeg"
+              }
+            },
+            "required": [
+              "id",
+              "size",
+              "path",
+              "type"
+            ]
+          },
+          "voice": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^/webingo-event-media/[0-9a-f]{64}/voice\\.(?:webm|mp4|ogg)$"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "audio/webm",
+                  "audio/mp4",
+                  "audio/ogg"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "size",
+              "path",
+              "type"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ContactDraft": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "role": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "company": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "phones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Phone"
+            },
+            "maxItems": 20
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelValue"
+            },
+            "maxItems": 20
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 254,
+              "minLength": 1
+            },
+            "maxItems": 20
+          },
+          "websites": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 300,
+              "minLength": 1
+            },
+            "maxItems": 20
+          },
+          "extras": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelValue"
+            },
+            "maxItems": 30
+          },
+          "remark": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "name",
+          "role",
+          "company",
+          "phones",
+          "addresses",
+          "emails",
+          "websites",
+          "extras",
+          "remark"
+        ]
+      },
+      "ContactRecord": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "role": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "company": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "phones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Phone"
+            },
+            "maxItems": 20
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelValue"
+            },
+            "maxItems": 20
+          },
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 254,
+              "minLength": 1
+            },
+            "maxItems": 20
+          },
+          "websites": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 300,
+              "minLength": 1
+            },
+            "maxItems": 20
+          },
+          "extras": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelValue"
+            },
+            "maxItems": 30
+          },
+          "remark": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "media": {
+            "$ref": "#/components/schemas/MediaReferences"
+          }
+        },
+        "required": [
+          "id",
+          "created",
+          "name",
+          "role",
+          "company",
+          "phones",
+          "addresses",
+          "emails",
+          "websites",
+          "extras",
+          "remark",
+          "media"
+        ]
+      },
+      "ContactList": {
+        "type": "object",
+        "properties": {
+          "contacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContactRecord"
+            },
+            "maxItems": 100
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "contacts",
+          "nextCursor"
+        ]
+      },
+      "SaveContactRequest": {
+        "type": "object",
+        "properties": {
+          "staffId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "eventId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "contact": {
+            "$ref": "#/components/schemas/ContactDraft"
+          },
+          "media": {
+            "$ref": "#/components/schemas/MediaReferences"
+          }
+        },
+        "required": [
+          "staffId",
+          "eventId",
+          "contact",
+          "media"
+        ]
+      },
+      "SaveContactResponse": {
+        "type": "object",
+        "properties": {
+          "contact": {
+            "$ref": "#/components/schemas/ContactRecord"
+          }
+        },
+        "required": [
+          "contact"
+        ]
+      }
+    }
+  }
+}
