@@ -1,4 +1,4 @@
-import { api, artwork, brand, busy, esc, focusHeading, icon, initials, setStatus } from './ui.js';
+import { api, artwork, brand, busy, dismissOnBackdrop, esc, focusHeading, icon, initials, setStatus } from './ui.js';
 
 const root = document.querySelector('#app');
 let config;
@@ -154,6 +154,7 @@ function openList(refresh = false, notice = '') {
   const dialog = root.querySelector('#account-dialog');
   root.querySelector('#profile').addEventListener('click', () => dialog.showModal());
   root.querySelector('#close-account').addEventListener('click', () => dialog.close());
+  dismissOnBackdrop(dialog);
   if (notice) {
     const toast = root.querySelector('.toast');
     setTimeout(() => { toast.hidden = true; }, 3200);

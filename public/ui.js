@@ -113,3 +113,24 @@ export function phoneAction(phone, index) {
   return `<a class="icon-button" href="tel:${esc(dial)}" aria-label="Call ${esc(phone.number)}">${icon('call')}</a>`;
 }
 
+function isOutsideDialog(dialog, event) {
+  if (event.target !== dialog) return false;
+  const rect = dialog.getBoundingClientRect();
+  return event.clientY < rect.top || event.clientY > rect.bottom ||
+    event.clientX < rect.left || event.clientX > rect.right;
+}
+
+export function dismissOnBackdrop(dialog, canClose = () => true) {
+  let downOutside = false;
+  dialog.addEventListener('pointerdown', event => {
+    downOutside = isOutsideDialog(dialog, event);
+  });
+  dialog.addEventListener('pointercancel', () => {
+    downOutside = false;
+  });
+  dialog.addEventListener('click', event => {
+    if (downOutside && isOutsideDialog(dialog, event) && canClose()) dialog.close();
+    downOutside = false;
+  });
+}
+

@@ -1,4 +1,4 @@
-import { api, busy, esc, icon, initials, phoneAction, setStatus, topBar } from './ui.js';
+import { api, busy, dismissOnBackdrop, esc, icon, initials, phoneAction, setStatus, topBar } from './ui.js';
 
 function section(title, iconName, markup) {
   return markup ? `<section class="detail-section"><h2>${icon(iconName)}${esc(title)}</h2>${markup}</section>` : '';
@@ -77,6 +77,7 @@ export function openMessage(root, config, person, recipient, { senderName, getCo
     afterClose?.();
   }, { once: true });
   close.addEventListener('click', () => { if (!pending) dialog.close(); });
+  dismissOnBackdrop(dialog, () => !pending);
   dialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
   consent?.addEventListener('change', () => { send.disabled = !consent.checked; });
   send?.addEventListener('click', async () => {
