@@ -115,6 +115,7 @@ test('Gemini receives both sides and 11za receives ordered template fields', asy
 
 test('extraction only returns fields read from a photo and never substitutes sample data', async () => {
   const front = '/9j/4A==';
+  const warn = console.warn;
   let requests = 0;
   let result = { company: 'Card company', extras: [{ label: 'Member ID', value: '42' }] };
   let providerStatus = 200;
@@ -135,9 +136,11 @@ test('extraction only returns fields read from a photo and never substitutes sam
     extras: [{ label: 'Member ID', value: '42' }], remark: ''
   });
   result = {};
-  await assert.rejects(extractor({ front }), { status: 422 });
+  await assert.rejects(extractor({ front: '/9j/4B==' }), { status: 422 });
   providerStatus = 429;
-  await assert.rejects(extractor({ front }), { status: 429, code: 'gemini_quota' });
+  console.warn = () => {};
+  await assert.rejects(extractor({ front: '/9j/4C==' }), { status: 429, code: 'gemini_quota' });
+  console.warn = warn;
   assert.equal(requests, 3);
 });
 
@@ -189,4 +192,117 @@ test('legacy seeded attendees stay hidden while saved contacts remain available'
   assert.deepEqual(store.list(owner).map(contact => contact.id), [saved.id]);
   assert.equal(store.get(owner, seeded.id), undefined);
   assert.equal(store.get(owner, saved.id).name, 'Reviewed contact');
+});
+
+test('an overloaded Gemini falls back to a second model, backs off, and failures are reported by kind', async () => {
+  const reply = text => () => Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
+  const busy = () => Response.json({ error: { message: 'This model is currently experiencing high demand.' } }, { status: 503 });
+  let clock = Date.UTC(2026, 11, 9, 12);
+  const replies = [];
+  const seen = [];
+  const extractor = createExtractor({
+    env: { GEMINI_API_KEY: 'synthetic' },
+    now: () => clock,
+    async fetcher(url, options) {
+      seen.push({ model: url.match(/models\/([^:]+)/)[1], config: JSON.parse(options.body).generationConfig });
+      return replies.shift()();
+    }
+  });
+  const quiet = [console.warn, console.error];
+  console.warn = console.error = () => {};
+  try {
+    // Main model overloaded: the fallback model answers at once.
+    replies.push(busy, reply('{"company":"Busy Co"}'));
+    assert.equal((await extractor({ front: '/9j/4A==' })).company, 'Busy Co');
+    assert.deepEqual(seen.map(item => item.model), ['gemini-3.1-flash-lite', 'gemini-2.5-flash-lite']);
+    assert.equal(seen[0].config.mediaResolution, 'MEDIA_RESOLUTION_HIGH');
+
+    // The same photos again reuse the answer without spending quota.
+    assert.equal((await extractor({ front: '/9j/4A==' })).company, 'Busy Co');
+    assert.equal(seen.length, 2);
+
+    replies.push(() => Response.json({ error: { message: 'Unknown name "mediaResolution"' } }, { status: 400 }), reply('{"company":"Plain Co"}'));
+    assert.equal((await extractor({ front: '/9j/4B==' })).company, 'Plain Co');
+    assert.equal(seen[3].config.mediaResolution, undefined);
+
+    // Both models overloaded: report busy, then wait longer each time without calling Gemini meanwhile.
+    replies.push(busy, busy);
+    const first = await extractor({ front: '/9j/4C==' }).catch(error => error);
+    assert.equal(first.code, 'gemini_busy');
+    assert.equal(first.retryAfter, 20);
+    const calls = seen.length;
+    const waiting = await extractor({ front: '/9j/4C==' }).catch(error => error);
+    assert.equal(waiting.code, 'gemini_busy');
+    assert.equal(seen.length, calls);
+    clock += 21_000;
+    replies.push(busy, busy);
+    assert.equal((await extractor({ front: '/9j/4C==' }).catch(error => error)).retryAfter, 40);
+    clock += 41_000;
+
+    // A retired fallback model is dropped; the main model carries on alone.
+    replies.push(busy, () => Response.json({ error: { message: 'model not found' } }, { status: 404 }));
+    await assert.rejects(extractor({ front: '/9j/4D==' }), { code: 'gemini_busy' });
+    clock += 81_000;
+    replies.push(reply('{"company":"Back Co"}'));
+    assert.equal((await extractor({ front: '/9j/4D==' })).company, 'Back Co');
+    replies.push(busy, reply('{"company":"Solo Co"}'));
+    assert.equal((await extractor({ front: '/9j/4E==' })).company, 'Solo Co');
+    assert.deepEqual(seen.slice(-2).map(item => item.model), ['gemini-3.1-flash-lite', 'gemini-3.1-flash-lite']);
+
+    replies.push(() => Response.json({ error: { message: 'Invalid argument' } }, { status: 400 }));
+    await assert.rejects(extractor({ front: '/9j/4F==' }), { status: 502 });
+    replies.push(() => Response.json({ error: { message: 'API key expired. Please renew the API key.' } }, { status: 400 }));
+    await assert.rejects(extractor({ front: '/9j/4G==' }), { status: 503, code: 'gemini_unavailable' });
+  } finally {
+    [console.warn, console.error] = quiet;
+  }
+});
+
+test('free-tier pacing keeps under the per-minute and daily Gemini quota', async () => {
+  let clock = Date.UTC(2026, 11, 9, 12);
+  let calls = 0;
+  const ok = () => Response.json({ candidates: [{ content: { parts: [{ text: '{"company":"Paced Co"}' }] } }] });
+  const paced = createExtractor({
+    env: { GEMINI_API_KEY: 'synthetic', GEMINI_RPM: '2', GEMINI_RPD: '3' },
+    now: () => clock,
+    async fetcher() {
+      calls++;
+      return ok();
+    }
+  });
+  await paced({ front: '/9j/4A==' });
+  await paced({ front: '/9j/4B==' });
+  const minute = await paced({ front: '/9j/4C==' }).catch(error => error);
+  assert.equal(minute.status, 429);
+  assert.equal(minute.code, 'gemini_busy');
+  assert.ok(minute.retryAfter > 20 && minute.retryAfter <= 61);
+  assert.equal(calls, 2);
+  clock += 61_000;
+  await paced({ front: '/9j/4C==' });
+  const daily = await paced({ front: '/9j/4D==' }).catch(error => error);
+  assert.equal(daily.code, 'gemini_daily_limit');
+  assert.ok(daily.retryAfter > 60);
+  assert.equal(calls, 3);
+
+  // Gemini's own daily-quota answer stops further calls until the quota resets.
+  const quiet = console.warn;
+  console.warn = () => {};
+  try {
+    let geminiCalls = 0;
+    const limited = createExtractor({
+      env: { GEMINI_API_KEY: 'synthetic' },
+      async fetcher() {
+        geminiCalls++;
+        return Response.json({ error: { message: 'Quota exceeded', details: [
+          { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] },
+          { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '40s' }
+        ] } }, { status: 429 });
+      }
+    });
+    await assert.rejects(limited({ front: '/9j/4A==' }), { status: 429, code: 'gemini_daily_limit' });
+    await assert.rejects(limited({ front: '/9j/4B==' }), { status: 429, code: 'gemini_daily_limit' });
+    assert.equal(geminiCalls, 1);
+  } finally {
+    console.warn = quiet;
+  }
 });

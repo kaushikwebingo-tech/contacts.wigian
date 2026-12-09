@@ -165,49 +165,173 @@ export function visibleVideo(video) {
   return { x: (video.videoWidth - width) / 2, y: (video.videoHeight - height) / 2, width, height };
 }
 
-function nearby(a, b) {
-  return a?.every(point => b.some(next => Math.hypot(next.x - point.x, next.y - point.y) < .045));
+function nearby(a, b, limit = .045) {
+  return a?.every(point => b.some(next => Math.hypot(next.x - point.x, next.y - point.y) < limit));
 }
 
-export function trackCard(video, overlay, hint) {
+function polygonArea(corners) {
+  return Math.abs(corners.reduce((sum, point, index) => {
+    const next = corners[(index + 1) % corners.length];
+    return sum + point.x * next.y - next.x * point.y;
+  }, 0)) / 2;
+}
+
+// Photo quality inside a card crop: focus, exposure, glare and a small
+// fingerprint used to tell the front and the back of a card apart.
+export function assessCard(rgba, width, height) {
+  const gray = new Float32Array(width * height);
+  const histogram = new Uint32Array(256);
+  let glare = 0;
+  for (let i = 0; i < gray.length; i++) {
+    const pixel = 4 * i;
+    const value = .299 * rgba[pixel] + .587 * rgba[pixel + 1] + .114 * rgba[pixel + 2];
+    gray[i] = value;
+    histogram[Math.min(255, Math.round(value))]++;
+    if (value >= 250) glare++;
+  }
+  const marginX = Math.round(width * .08);
+  const marginY = Math.round(height * .08);
+  let detail = 0;
+  let count = 0;
+  for (let y = marginY; y < height - marginY; y++) {
+    for (let x = marginX; x < width - marginX; x++) {
+      const i = y * width + x;
+      detail += Math.abs(4 * gray[i] - gray[i - 1] - gray[i + 1] - gray[i - width] - gray[i + width]);
+      count++;
+    }
+  }
+  const columns = 24;
+  const rows = 16;
+  const signature = new Float32Array(columns * rows);
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      let sum = 0;
+      let cells = 0;
+      const x0 = Math.floor(column * width / columns);
+      const x1 = Math.floor((column + 1) * width / columns);
+      const y0 = Math.floor(row * height / rows);
+      const y1 = Math.floor((row + 1) * height / rows);
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          sum += gray[y * width + x];
+          cells++;
+        }
+      }
+      signature[row * columns + column] = cells ? sum / cells : 0;
+    }
+  }
+  // Exposure follows the brightest printed content, so dark-coloured cards
+  // with light text are not mistaken for a dark room.
+  let brightness = 255;
+  for (let level = 255, seen = 0; level >= 0; level--) {
+    seen += histogram[level];
+    if (seen >= gray.length * .02) {
+      brightness = level;
+      break;
+    }
+  }
+  return {
+    sharpness: count ? detail / count : 0,
+    brightness,
+    glare: glare / gray.length,
+    signature
+  };
+}
+
+// True when two fingerprints show the same printed side of a card.
+export function sameSide(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  const stats = values => {
+    const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+    const spread = Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length);
+    return { mean, spread };
+  };
+  const first = stats(a);
+  const second = stats(b);
+  if (first.spread < 4 || second.spread < 4) return Math.abs(first.mean - second.mean) < 18 && first.spread < 4 && second.spread < 4;
+  const score = signature => {
+    let sum = 0;
+    for (let i = 0; i < a.length; i++) sum += (a[i] - first.mean) * (signature[i] - second.mean);
+    return sum / (a.length * first.spread * second.spread);
+  };
+  // A card turned upside down still counts as the same side.
+  return Math.max(score(b), score(b.slice().reverse())) > .72;
+}
+
+export function trackCard(video, overlay, onScan = () => {}) {
   const width = 224;
   const height = 162;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const detail = document.createElement('canvas');
+  const detailCtx = detail.getContext('2d', { willReadFrequently: true });
   const polygon = overlay.querySelector('polygon');
   let last;
   let stable;
+  let state = null;
+  let peak = 0;
   let lastFrameSize;
 
-  function show(candidate) {
-    if (Boolean(stable) !== Boolean(candidate)) {
-      overlay.toggleAttribute('hidden', !candidate);
-      hint.textContent = candidate ? 'Card detected. Hold steady and take the photo.' :
-        'Fit the card inside the guide. You can take a photo at any time.';
-    }
+  function measure(corners, frame) {
+    const xs = corners.map(point => point.x);
+    const ys = corners.map(point => point.y);
+    const left = Math.max(0, Math.min(...xs));
+    const top = Math.max(0, Math.min(...ys));
+    const cropWidth = (Math.min(1, Math.max(...xs)) - left) * frame.width;
+    const cropHeight = (Math.min(1, Math.max(...ys)) - top) * frame.height;
+    if (cropWidth < 20 || cropHeight < 20) return null;
+    detail.width = 360;
+    detail.height = Math.max(40, Math.round(360 * cropHeight / cropWidth));
+    detailCtx.drawImage(video, frame.x + left * frame.width, frame.y + top * frame.height, cropWidth, cropHeight,
+      0, 0, detail.width, detail.height);
+    return assessCard(detailCtx.getImageData(0, 0, detail.width, detail.height).data, detail.width, detail.height);
+  }
+
+  function show(candidate, still) {
+    overlay.toggleAttribute('hidden', !candidate);
     stable = candidate;
     if (stable) polygon.setAttribute('points', stable.map(({ x, y }) => `${x * 224},${y * 162}`).join(' '));
+    if (!stable) {
+      // A new card (or the other side) starts a fresh focus benchmark.
+      peak = 0;
+      state = null;
+      return onScan(null);
+    }
+    const frame = visibleVideo(video);
+    const quality = measure(stable, frame);
+    if (!quality) {
+      state = null;
+      return onScan(null);
+    }
+    peak = Math.max(quality.sharpness, peak * .96);
+    state = { corners: stable, area: polygonArea(stable), still, peak, ...quality };
+    onScan(state);
   }
 
   function scan() {
     if (document.hidden || video.paused || video.readyState < 2) {
       last = undefined;
-      show(null);
-      return;
+      return show(null, false);
     }
     const frame = visibleVideo(video);
     lastFrameSize = [video.clientWidth, video.clientHeight, video.videoWidth, video.videoHeight].join(':');
     ctx.drawImage(video, frame.x, frame.y, frame.width, frame.height, 0, 0, width, height);
     const next = detectCard(ctx.getImageData(0, 0, width, height).data, width, height);
-    show(next && nearby(last, next) ? next : null);
+    const steady = next && nearby(last, next);
+    show(steady ? next : null, Boolean(steady && nearby(last, next, .018)));
     last = next;
   }
 
-  const timer = setInterval(scan, 200);
+  const timer = setInterval(scan, 180);
+  const current = () => lastFrameSize === [video.clientWidth, video.clientHeight, video.videoWidth, video.videoHeight].join(':');
   return {
-    corners: () => lastFrameSize === [video.clientWidth, video.clientHeight, video.videoWidth, video.videoHeight].join(':') ? stable : null,
+    corners: () => current() ? stable : null,
+    state: () => current() ? state : null,
+    reset: () => {
+      peak = 0;
+    },
     stop: () => clearInterval(timer)
   };
 }

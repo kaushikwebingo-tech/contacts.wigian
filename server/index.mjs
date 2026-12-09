@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -16,7 +16,7 @@ const root = new URL('../public/', import.meta.url);
 const file = (name, type) => ({ url: new URL(name, root), type });
 const assets = new Map([
   ['/app.css', file('app.css', 'text/css; charset=utf-8')],
-  ...['app', 'ui', 'capture', 'card-outline', 'editor', 'contact', 'voice'].map(name =>
+  ...['app', 'ui', 'capture', 'card-outline', 'editor', 'contact', 'voice', 'queue'].map(name =>
     [`/${name}.js`, file(`${name}.js`, 'text/javascript; charset=utf-8')]),
   ['/webingo-logo.png', file('webingo-logo.png', 'image/png')],
   ['/favicon.svg', file('favicon.svg', 'image/svg+xml')]
@@ -163,7 +163,16 @@ export function createApp({
     }
     if (!entry) throw new HttpError(404, 'This page is unavailable.');
     const data = await readFile(entry.url);
-    if (route !== '/') res.setHeader('Cache-Control', 'public, max-age=300');
+    if (route !== '/') {
+      // Phones check for a newer file on every load, so an update never runs with stale code.
+      const tag = `"${createHash('sha1').update(data).digest('base64url')}"`;
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('ETag', tag);
+      if (req.headers['if-none-match'] === tag) {
+        res.writeHead(304);
+        return res.end();
+      }
+    }
     res.writeHead(200, { 'Content-Type': entry.type, 'Content-Length': data.length });
     res.end(req.method === 'HEAD' ? undefined : data);
   }
@@ -174,7 +183,8 @@ export function createApp({
       if (!(error instanceof HttpError)) console.error('Unhandled request error', error.name, error.code ?? '');
       json(res, error.status || 500, {
         error: error instanceof HttpError ? error.message : 'Something went wrong. Please try again.',
-        ...(error.code ? { code: error.code } : {})
+        ...(error.code ? { code: error.code } : {}),
+        ...(error.retryAfter ? { retryAfter: error.retryAfter } : {})
       });
     });
   });

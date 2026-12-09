@@ -1,8 +1,22 @@
-import { trackCard, visibleVideo } from './card-outline.js';
-import { api, base64, busy, esc, icon, setStatus, topBar } from './ui.js';
+import { sameSide, trackCard, visibleVideo } from './card-outline.js';
+import * as queue from './queue.js';
+import { base64, busy, esc, icon, setStatus, topBar } from './ui.js';
+
+const sideName = side => side ? 'back' : 'front';
+const AUTO_KEY = 'webingo:auto-capture';
+const HOLD_SCANS = 4;
+const MIN_SHARPNESS = 6;
+
+function autoPreference() {
+  try {
+    return localStorage.getItem(AUTO_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
 
 async function compress(source, width, height, x = 0, y = 0) {
-  const scale = Math.min(1, 1700 / Math.max(width, height));
+  const scale = Math.min(1, 2000 / Math.max(width, height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(width * scale));
   canvas.height = Math.max(1, Math.round(height * scale));
@@ -60,187 +74,249 @@ async function prepareFile(file) {
 }
 
 export function open(context) {
-  const { root, screen, back, edit, options } = context;
-  const scan = options.scan ?? { side: 0, photos: [null, null] };
-  let stream;
-  let controller;
-  let tracker;
-  let previewUrl;
-  let renderId = 0;
-  let retaking = null;
-  let active = true;
+  const { root, screen, back, review, staff, options } = context;
+  const photos = [null, null];
 
-  function stopCamera() {
-    tracker?.stop();
-    tracker = null;
-    stream?.getTracks().forEach(track => track.stop());
-    stream = null;
+  function leaveCapture() {
+    if (options.replaceId) review(options.replaceId);
+    else back();
   }
 
-  function clearFrame() {
-    active = false;
-    controller?.abort();
-    stopCamera();
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    previewUrl = null;
-  }
+  // Live camera that stays open while the user flips between both sides.
+  function camera(startSide = 0, retaking = false) {
+    let side = startSide;
+    let active = true;
+    let stream;
+    let tracker;
+    let processing = false;
+    let opening = false;
+    let torchOn = false;
+    let nativeOnly = !navigator.mediaDevices?.getUserMedia;
+    let thumbUrl = '';
+    let flipTimer;
+    let auto = autoPreference();
+    let hold = 0;
+    let readyAt = 0;
+    let blankSince = 0;
 
-  function render() {
-    const version = ++renderId;
-    const side = scan.side === 0 ? 'Front' : 'Back';
-    const photo = retaking === scan.side ? null : scan.photos[scan.side];
-    const url = photo ? URL.createObjectURL(photo.blob) : '';
-    const backLabel = retaking !== null ? 'Cancel retake' : scan.side === 1 ? 'Back to front' :
-      scan.draft ? 'Back to contact review' : 'Back to attendees';
-    const upload = `<button id="choose-photo" class="icon-button capture-upload" type="button"
-      aria-label="Upload card photo" title="Upload card photo">${icon('upload')}</button>`;
-    screen('capture', `${topBar('Scan business card', backLabel, upload)}
-    <main class="flow capture-flow">
-      <div class="steps" aria-label="Capture progress">
-        <button type="button" data-step="0" ${scan.side === 0 ? 'aria-current="step"' : ''}>
-          <span class="step-mark" aria-hidden="true">${scan.photos[0] ? icon('check') : '1'}</span> Front
-        </button>
-        <button type="button" data-step="1" ${scan.side === 1 ? 'aria-current="step"' : ''} ${!scan.photos[0] ? 'disabled' : ''}>
-          <span class="step-mark" aria-hidden="true">${scan.photos[1] ? icon('check') : '2'}</span> Back
-        </button>
-      </div>
-      <h1>${photo ? `${side} captured` : `Capture the ${side.toLowerCase()}`}</h1>
-      ${photo ? '' : '<p class="flow-hint" id="camera-hint">Place the card on a flat surface and fit it inside the frame.</p>'}
-      <div class="capture-preview${photo ? ' capture-preview-ready' : ''}">
-        <div class="camera-frame" id="camera-frame">
-          ${photo ? `<img src="${esc(url)}" alt="${side} of the business card">` : `
+    function stopCamera() {
+      tracker?.stop();
+      tracker = null;
+      stream?.getTracks().forEach(track => track.stop());
+      stream = null;
+    }
+
+    screen('capture', `<main class="camera-screen capture-flow">
+      <header class="camera-top">
+        <button class="camera-round" id="screen-back" type="button" aria-label="${retaking ? 'Cancel retake' : 'Back'}">${icon('back')}</button>
+        <p class="side-badge" aria-live="polite"><span class="side-card" aria-hidden="true"></span><span id="side-name"></span></p>
+        <div class="camera-top-end"><button class="camera-round" id="torch" type="button" aria-label="Turn on flash" aria-pressed="false" hidden>${icon('flash')}</button></div>
+      </header>
+      <h1 class="visually-hidden" id="camera-title"></h1>
+      <div class="camera-stage">
+        <div class="flip-wrap">
+          <div class="camera-frame camera-live" id="camera-frame">
             <video id="camera-video" autoplay playsinline muted hidden></video>
-            <div class="camera-placeholder" id="camera-placeholder">${icon('scan')}</div>
+            <div class="camera-placeholder" id="camera-placeholder">${icon('camera')}</div>
             <div class="viewfinder" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
             <svg class="card-outline" viewBox="0 0 224 162" preserveAspectRatio="none" aria-hidden="true" hidden>
               <polygon vector-effect="non-scaling-stroke"></polygon>
-            </svg>`}
+            </svg>
+            <button class="auto-toggle" id="auto-toggle" type="button" aria-label="Auto capture" aria-pressed="${auto}" hidden><span aria-hidden="true"></span>Auto</button>
+            <span class="camera-flash" aria-hidden="true"></span>
+          </div>
+          <div class="flip-card" id="flip-card" aria-hidden="true"><div class="flip-inner">
+            <div class="flip-face flip-face-front"></div>
+            <div class="flip-face flip-face-back"><span class="flip-glyph"></span><strong id="flip-text"></strong></div>
+          </div></div>
         </div>
-        ${photo ? `<button id="retake" type="button" class="button capture-retake"
-          aria-label="Retake ${side.toLowerCase()}">${icon('retake')} Retake</button>` : ''}
+        <p class="camera-hint" id="camera-hint"></p>
+        <button id="front-only" class="camera-pill" type="button" hidden>No back side · Continue ${icon('chevron')}</button>
+        <p id="capture-status" class="status camera-status" role="status" hidden></p>
       </div>
-      <p id="capture-status" class="status" role="status" hidden></p>
-      <div class="capture-actions">
-        ${photo ? `<button id="capture-next" type="button" class="button primary full capture-primary">${scan.side === 0 ? 'Continue to back' : 'Read card'}</button>` : `
-          <button id="camera" type="button" class="button primary full capture-primary">${icon('camera')} Open camera</button>
-          ${scan.side === 1 && retaking === null ? '<button id="capture-next" type="button" class="text-button full">Skip blank back</button>' : ''}
-          ${retaking !== null ? '<button class="text-button full" id="cancel-retake" type="button">Keep previous photo</button>' : ''}`}
-      </div>
+      <footer class="camera-controls">
+        <button class="camera-round camera-upload" id="choose-photo" type="button" aria-label="Upload card photo">${icon('photo')}</button>
+        <button class="shutter" id="camera" type="button" aria-label="Opening camera"><svg class="shutter-ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47" pathLength="100"></circle></svg><span aria-hidden="true"></span></button>
+        <div class="camera-aside">
+          <button class="flip-button" id="flip-side" type="button" ${retaking ? 'hidden' : ''}></button>
+          <button class="flip-remove" id="flip-remove" type="button" hidden>${icon('close')}</button>
+        </div>
+      </footer>
       <input id="native-camera" type="file" accept="image/*" capture="environment" hidden>
       <input id="photo-file" type="file" accept="image/*" hidden>
-    </main>`, clearFrame);
-    active = true;
-    previewUrl = url;
+    </main>`, () => {
+      active = false;
+      clearTimeout(flipTimer);
+      stopCamera();
+      if (thumbUrl) URL.revokeObjectURL(thumbUrl);
+    });
 
-    const present = () => active && version === renderId;
     const status = root.querySelector('#capture-status');
-    const picker = root.querySelector('#choose-photo');
-    const buttons = [picker, ...root.querySelectorAll('.capture-flow button')];
-    let processing = false;
-    const lock = (button, label) => {
-      processing = true;
-      const enabled = buttons.filter(item => !item.disabled);
-      const done = button ? busy(button, label) : () => {};
-      enabled.forEach(item => { item.disabled = true; });
-      return () => {
-        processing = false;
-        done();
-        enabled.forEach(item => { item.disabled = false; });
-      };
-    };
-
-    async function readCard(button) {
-      if (processing) return;
-      pausePreview();
-      const done = lock(button, 'Reading card…');
-      controller = new AbortController();
-      setStatus(status, 'Reading the card and arranging its details…', 'info');
-      try {
-        const { contact } = await api('extract', {
-          method: 'POST',
-          body: { front: scan.photos[0].data, back: scan.photos[1]?.data },
-          signal: controller.signal
-        });
-        if (present()) {
-          if (scan.draft?.contact?.remark) contact.remark = scan.draft.contact.remark;
-          edit({ contact, scan, voice: scan.draft?.voice });
-        }
-      } catch (error) {
-        if (present() && error.name !== 'AbortError') setStatus(status, error.message);
-      } finally {
-        done();
-      }
-    }
-
-    async function savePhoto(getPhoto, button) {
-      if (processing) return;
-      const done = lock(button, 'Preparing photo…');
-      setStatus(status, 'Preparing photo…', 'info');
-      try {
-        const prepared = await getPhoto();
-        if (!present()) return;
-        scan.photos[scan.side] = prepared;
-        retaking = null;
-        render();
-      } catch (error) {
-        if (present()) setStatus(status, error.message);
-      } finally {
-        done();
-      }
-    }
-
-    function cancelRetake() {
-      retaking = null;
-      render();
-    }
-    root.querySelector('#cancel-retake')?.addEventListener('click', cancelRetake);
-    root.querySelector('#screen-back').addEventListener('click', () => {
-      if (retaking !== null) cancelRetake();
-      else if (scan.side === 1) {
-        scan.side = 0;
-        render();
-      } else if (scan.draft) {
-        clearFrame();
-        edit(scan.draft);
-      } else back();
-    });
-    root.querySelectorAll('[data-step]').forEach(button => button.addEventListener('click', () => {
-      retaking = null;
-      scan.side = Number(button.dataset.step);
-      render();
-    }));
-    root.querySelector('#capture-next')?.addEventListener('click', event => {
-      if (scan.side === 0) {
-        scan.side = 1;
-        render();
-      } else readCard(event.currentTarget);
-    });
-    root.querySelector('#retake')?.addEventListener('click', () => {
-      retaking = scan.side;
-      render();
-    });
-
-    const camera = root.querySelector('#camera');
+    const shutter = root.querySelector('#camera');
     const video = root.querySelector('#camera-video');
+    const frame = root.querySelector('#camera-frame');
     const placeholder = root.querySelector('#camera-placeholder');
     const hint = root.querySelector('#camera-hint');
     const native = root.querySelector('#native-camera');
     const photoInput = root.querySelector('#photo-file');
-    let nativeOnly = !navigator.mediaDevices?.getUserMedia;
-    let opening = false;
+    const torch = root.querySelector('#torch');
+    const flip = root.querySelector('#flip-side');
+    const flipRemove = root.querySelector('#flip-remove');
+    const frontOnly = root.querySelector('#front-only');
+    const outline = root.querySelector('.card-outline');
+    const autoToggle = root.querySelector('#auto-toggle');
+
+    function guide() {
+      return side ? 'Turn the card over and fit the back inside the frame.' : 'Fit the front of the card inside the frame.';
+    }
+
+    function updateSide(animate) {
+      const other = 1 - side;
+      root.querySelector('#side-name').textContent = side ? 'Back side' : 'Front side';
+      root.querySelector('#camera-title').textContent = `Capture the ${sideName(side)}`;
+      root.querySelector('.side-badge').classList.toggle('is-back', side === 1);
+      hint.textContent = guide();
+      if (thumbUrl) URL.revokeObjectURL(thumbUrl);
+      thumbUrl = photos[other] ? URL.createObjectURL(photos[other].blob) : '';
+      flip.innerHTML = thumbUrl ? `<img src="${esc(thumbUrl)}" alt="">` : icon('flip');
+      flip.classList.toggle('has-photo', Boolean(thumbUrl));
+      flip.setAttribute('aria-label', `Switch to the ${sideName(other)} side${photos[other] ? ' (captured)' : ''}`);
+      flipRemove.hidden = retaking || !thumbUrl;
+      flipRemove.setAttribute('aria-label', `Remove the ${sideName(other)} photo and take it again`);
+      frontOnly.hidden = retaking || side !== 1 || !photos[0];
+      setStatus(status, '');
+      setHold(0);
+      tracker?.reset();
+      blankSince = 0;
+      readyAt = Date.now() + (animate ? 1600 : 700);
+      if (!animate) return;
+      playFlip();
+      navigator.vibrate?.([10, 60, 10]);
+    }
+
+    // Turn the whole frame over 180°: the current view on the front face,
+    // the next side's prompt on the back face, then the live camera returns.
+    function playFlip() {
+      const card = root.querySelector('#flip-card');
+      const face = card.querySelector('.flip-face-front');
+      face.replaceChildren();
+      if (stream && video.videoWidth) {
+        const view = visibleVideo(video);
+        const canvas = document.createElement('canvas');
+        canvas.width = 480;
+        canvas.height = Math.round(480 * view.height / view.width);
+        canvas.getContext('2d').drawImage(video, view.x, view.y, view.width, view.height, 0, 0, canvas.width, canvas.height);
+        face.append(canvas);
+      } else if (thumbUrl) {
+        const image = new Image();
+        image.alt = '';
+        image.src = thumbUrl;
+        face.append(image);
+      } else {
+        face.innerHTML = icon('camera');
+      }
+      card.querySelector('#flip-text').textContent = side ? 'Now the back' : 'Now the front';
+      card.querySelector('.flip-glyph').classList.toggle('is-back', side === 1);
+      clearTimeout(flipTimer);
+      frame.classList.remove('is-flipping');
+      card.classList.remove('is-playing');
+      void card.offsetWidth;
+      frame.classList.add('is-flipping');
+      card.classList.add('is-playing');
+      flipTimer = setTimeout(() => {
+        frame.classList.remove('is-flipping');
+        card.classList.remove('is-playing');
+        face.replaceChildren();
+      }, 1700);
+    }
+
+    function setHint(text) {
+      if (hint.textContent !== text) hint.textContent = text;
+    }
+
+    function setHold(value) {
+      hold = value;
+      shutter.style.setProperty('--hold', String(Math.min(1, value / HOLD_SCANS)));
+      shutter.classList.toggle('is-holding', value > 0);
+    }
+
+    // Decide whether the current frame is good enough to read every detail.
+    function judge(state) {
+      if (!state) return { text: guide() };
+      if (state.area < .3) return { text: 'Move a little closer so the card fills the frame.' };
+      if (!state.still) return { text: 'Hold steady…' };
+      if (state.brightness < 70) {
+        return { text: torch.hidden ? 'Too dark. Move to better light.' : 'Too dark. Turn on the flash or move to better light.' };
+      }
+      if (state.glare > .1) return { text: 'Glare on the card. Tilt it slightly.' };
+      if (state.sharpness < MIN_SHARPNESS) return { text: 'Focusing…', blank: state.peak < MIN_SHARPNESS };
+      if (state.sharpness < state.peak * .7) return { text: 'Focusing…' };
+      if (sameSide(photos[1 - side]?.signature, state.signature)) {
+        return { text: side ? 'That’s the front again. Turn the card over.' : 'That’s the back. Turn the card to the front.' };
+      }
+      return { good: true, text: auto ? 'Perfect. Hold still…' : 'Sharp and clear. Take the photo.' };
+    }
+
+    function onScan(state) {
+      if (!active || processing || !stream) return;
+      const now = Date.now();
+      if (now < readyAt) {
+        outline.classList.remove('is-good');
+        return setHold(0);
+      }
+      const verdict = judge(state);
+      blankSince = verdict.blank && side === 1 ? blankSince || now : 0;
+      setHint(blankSince && now - blankSince > 2500 && !retaking
+        ? 'This side looks blank. Tap “No back side” to skip it.' : verdict.text);
+      outline.classList.toggle('is-good', Boolean(verdict.good));
+      if (!verdict.good || !auto) return setHold(0);
+      setHold(hold + 1);
+      if (hold >= HOLD_SCANS) shoot();
+    }
+
+    function shoot() {
+      setHold(0);
+      const flash = root.querySelector('.camera-flash');
+      flash.classList.remove('is-on');
+      void flash.offsetWidth;
+      flash.classList.add('is-on');
+      navigator.vibrate?.(15);
+      const signature = tracker?.state()?.signature ?? null;
+      const corners = tracker?.corners();
+      return savePhoto(async () => ({ ...await captureFrame(video, corners), signature }));
+    }
 
     function cameraLabel(text) {
-      camera.innerHTML = `${icon('camera')} ${text}`;
+      shutter.setAttribute('aria-label', text);
+    }
+
+    function setupTorch(track) {
+      if (!track?.getCapabilities?.()?.torch) return;
+      torch.hidden = false;
+      torch.onclick = async () => {
+        try {
+          await track.applyConstraints({ advanced: [{ torch: !torchOn }] });
+          torchOn = !torchOn;
+          torch.setAttribute('aria-pressed', String(torchOn));
+          torch.setAttribute('aria-label', torchOn ? 'Turn off flash' : 'Turn on flash');
+        } catch {
+          torch.hidden = true;
+        }
+      };
     }
 
     function pausePreview() {
-      if (!video) return;
       stopCamera();
       video.srcObject = null;
       video.hidden = true;
       placeholder.hidden = false;
-      root.querySelector('.card-outline').setAttribute('hidden', '');
-      hint.textContent = 'Place the card on a flat surface and fit it inside the frame.';
+      outline.setAttribute('hidden', '');
+      outline.classList.remove('is-good');
+      autoToggle.hidden = true;
+      setHold(0);
+      torch.hidden = true;
+      torchOn = false;
+      hint.textContent = guide();
       if (!opening) cameraLabel(nativeOnly ? 'Use phone camera' : 'Open camera');
     }
 
@@ -248,63 +324,188 @@ export function open(context) {
       if (opening || processing) return;
       if (nativeOnly) {
         cameraLabel('Use phone camera');
-        setStatus(status, 'Use your phone camera or upload a photo.', 'info');
+        setStatus(status, 'Tap the shutter to use your phone camera, or upload a photo.', 'info');
         return;
       }
       opening = true;
-      const done = busy(camera, 'Opening camera…');
+      shutter.classList.add('is-busy');
+      cameraLabel('Opening camera');
       try {
         const acquired = await navigator.mediaDevices.getUserMedia({
-          audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+          audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } }
         });
-        if (!present() || processing) {
+        if (!active) {
           acquired.getTracks().forEach(track => track.stop());
           return;
         }
         stream = acquired;
         acquired.getVideoTracks()[0]?.addEventListener('ended', () => {
-          if (!present() || stream !== acquired) return;
+          if (!active || stream !== acquired) return;
           pausePreview();
-          setStatus(status, 'The camera stopped. Open it again or upload a photo.', 'info');
+          setStatus(status, 'The camera stopped. Tap the shutter to open it again, or upload a photo.', 'info');
         }, { once: true });
         video.muted = true;
         video.srcObject = stream;
         video.hidden = false;
         await video.play();
-        if (!present() || stream !== acquired) return;
+        if (!active || stream !== acquired) return;
         placeholder.hidden = true;
-        hint.textContent = 'Fit the card inside the guide. You can take a photo at any time.';
-        tracker = trackCard(video, root.querySelector('.card-outline'), hint);
+        const track = acquired.getVideoTracks()[0];
+        setupTorch(track);
+        if (track?.getCapabilities?.()?.focusMode?.includes('continuous')) {
+          track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+        }
+        autoToggle.hidden = false;
+        readyAt = Date.now() + 700;
+        tracker = trackCard(video, outline, onScan);
+        hint.textContent = guide();
         setStatus(status, '');
       } catch (error) {
-        if (!present() || processing) return;
+        if (!active) return;
         nativeOnly = true;
         pausePreview();
         setStatus(status, error.name === 'NotAllowedError'
-          ? 'Camera access is blocked. Allow it in your browser settings or upload a photo.'
-          : 'Camera preview is unavailable. Use your phone camera or upload a photo.', 'info');
+          ? 'Camera access is blocked. Allow it in your browser settings, or upload a photo.'
+          : 'Camera preview is unavailable. Tap the shutter to use your phone camera, or upload a photo.', 'info');
       } finally {
         opening = false;
-        done();
-        if (present()) cameraLabel(stream ? 'Take photo' : nativeOnly ? 'Use phone camera' : 'Open camera');
+        shutter.classList.remove('is-busy');
+        if (active) cameraLabel(stream ? `Take ${sideName(side)} photo` : nativeOnly ? 'Use phone camera' : 'Open camera');
       }
     }
 
-    picker.addEventListener('click', () => photoInput.click());
+    async function savePhoto(getPhoto) {
+      if (processing) return;
+      processing = true;
+      shutter.classList.add('is-busy');
+      setHold(0);
+      try {
+        const prepared = await getPhoto();
+        if (!active) return;
+        photos[side] = prepared;
+        if (retaking || (photos[0] && photos[1])) return summary();
+        side = photos[0] ? 1 : 0;
+        updateSide(true);
+        if (stream) cameraLabel(`Take ${sideName(side)} photo`);
+      } catch (error) {
+        if (active) setStatus(status, error.message);
+      } finally {
+        processing = false;
+        shutter.classList.remove('is-busy');
+      }
+    }
+
+    root.querySelector('#screen-back').addEventListener('click', () => {
+      if (retaking || photos[0] || photos[1]) summary();
+      else leaveCapture();
+    });
+    flip.addEventListener('click', () => {
+      if (processing) return;
+      side = 1 - side;
+      updateSide(true);
+      if (stream) cameraLabel(`Take ${sideName(side)} photo`);
+    });
+    flipRemove.addEventListener('click', () => {
+      if (processing) return;
+      photos[1 - side] = null;
+      side = 1 - side;
+      updateSide(true);
+      if (stream) cameraLabel(`Take ${sideName(side)} photo`);
+    });
+    frontOnly.addEventListener('click', summary);
+    autoToggle.addEventListener('click', () => {
+      auto = !auto;
+      autoToggle.setAttribute('aria-pressed', String(auto));
+      setHold(0);
+      try {
+        localStorage.setItem(AUTO_KEY, auto ? '1' : '0');
+      } catch {}
+      const message = auto ? 'Auto capture on. Hold the card steady and it takes the photo.' : 'Auto capture off. Tap the shutter to take the photo.';
+      setStatus(status, message, 'info');
+      setTimeout(() => {
+        if (active && status.textContent === message) setStatus(status, '');
+      }, 2600);
+    });
+    root.querySelector('#choose-photo').addEventListener('click', () => photoInput.click());
     [native, photoInput].forEach(input => input.addEventListener('change', () => {
       const file = input.files?.[0];
       input.value = '';
-      if (file) savePhoto(() => prepareFile(file), input === native ? camera : null);
+      if (file) savePhoto(() => prepareFile(file));
     }));
-
-    camera?.addEventListener('click', () => {
+    shutter.addEventListener('click', () => {
       if (processing || opening) return;
-      if (stream) return savePhoto(() => captureFrame(video, tracker?.corners()), camera);
+      if (stream) return shoot();
       if (nativeOnly) return native.click();
       openCamera();
     });
-    if (camera) openCamera();
+    updateSide(false);
+    openCamera();
   }
 
-  render();
+  // Both sides side by side, then read now or keep for later.
+  function summary() {
+    const urls = photos.map(photo => photo ? URL.createObjectURL(photo.blob) : '');
+    const ready = Boolean(photos[0]);
+    screen('capture', `${topBar('Scan business card', options.replaceId ? 'Back to card' : 'Back to attendees')}
+    <main class="flow capture-flow capture-summary">
+      <h1>${ready ? 'Card captured' : 'Add the front side'}</h1>
+      <p class="flow-hint">${ready ? 'Tap a side to retake it.' : 'The front of the card is needed to read it.'}</p>
+      <div class="photo-pair">
+        ${[0, 1].map(index => photos[index] ? `<button type="button" class="side-tile" data-retake="${index}" aria-label="Retake ${sideName(index)}">
+            <img src="${esc(urls[index])}" alt="${index ? 'Back' : 'Front'} of the business card">
+            <span class="side-label">${icon('check')} ${index ? 'Back' : 'Front'}</span>
+            <span class="side-retake" aria-hidden="true">${icon('retake')}</span>
+          </button>` : `<button type="button" class="side-tile side-empty" data-retake="${index}">
+            ${icon('plus')}<span>Add ${sideName(index)} side</span>${index ? '<small>Optional</small>' : ''}
+          </button>`).join('')}
+      </div>
+      <p id="capture-status" class="status" role="status" hidden></p>
+      <div class="capture-actions">
+        <button id="read-now" type="button" class="button primary full capture-primary" ${ready ? '' : 'disabled'}>${icon('scan')} Read card now</button>
+        <button id="save-later" type="button" class="button secondary full" ${ready ? '' : 'disabled'}>${icon('check')} Save for later</button>
+        <p class="capture-note">Busy? <strong>Save for later</strong> keeps the card on this phone and reads it in the background.</p>
+      </div>
+    </main>`, () => urls.forEach(url => url && URL.revokeObjectURL(url)));
+
+    let active = true;
+    let saving = false;
+    const status = root.querySelector('#capture-status');
+    root.querySelector('#screen-back').addEventListener('click', () => {
+      active = false;
+      leaveCapture();
+    });
+    root.querySelectorAll('[data-retake]').forEach(button => button.addEventListener('click', () => {
+      if (saving) return;
+      const index = Number(button.dataset.retake);
+      camera(index, Boolean(photos[index]) || index === 1);
+    }));
+
+    // Every capture is stored on the phone first, then read by Gemini.
+    async function keep(button, later) {
+      if (saving || !photos[0]) return;
+      saving = true;
+      const others = [...root.querySelectorAll('.capture-summary button')].filter(item => item !== button);
+      others.forEach(item => { item.disabled = true; });
+      const done = busy(button, 'Saving card…');
+      try {
+        const item = await queue.add(staff.id, photos, options.replaceId);
+        if (!active) return;
+        if (later) {
+          queue.extract(item.id);
+          back(navigator.onLine ? 'Card saved on this phone. Reading it in the background.'
+            : 'Card saved on this phone. It will be read when you are back online.');
+        } else review(item.id);
+      } catch {
+        if (active) setStatus(status, 'Couldn’t keep this card on the phone. Try again.');
+      } finally {
+        saving = false;
+        done();
+        others.forEach(item => { item.disabled = false; });
+      }
+    }
+    root.querySelector('#read-now').addEventListener('click', event => keep(event.currentTarget, false));
+    root.querySelector('#save-later').addEventListener('click', event => keep(event.currentTarget, true));
+  }
+
+  camera();
 }

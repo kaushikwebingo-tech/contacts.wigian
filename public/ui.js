@@ -21,6 +21,9 @@ const paths = {
   link: '<path d="m10 13 4-4m-6 7-2 2a3.5 3.5 0 1 1-5-5l5-5a3.5 3.5 0 0 1 5 0m2 0 2-2a3.5 3.5 0 1 1 5 5l-5 5a3.5 3.5 0 0 1-5 0" transform="translate(1 0)"/>',
   note: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4"/>',
+  flip: '<path d="M4 10a8 8 0 0 1 14-4.5L20 8M20 3v5h-5M20 14a8 8 0 0 1-14 4.5L4 16M4 21v-5h5"/>',
+  flash: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>',
+  trash: '<path d="M4 6.5h16M9.5 6.5V4.8A1.3 1.3 0 0 1 10.8 3.5h2.4a1.3 1.3 0 0 1 1.3 1.3v1.7M6 6.5l.9 12.6A2 2 0 0 0 8.9 21h6.2a2 2 0 0 0 2-1.9L18 6.5M10 10.5v6.5M14 10.5v6.5"/>',
   download: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/>'
 };
 
@@ -67,6 +70,7 @@ export async function api(route, { method = 'GET', body, signal } = {}) {
     const error = new Error(data.error || 'The app could not complete that action. Try again.');
     error.status = response.status;
     error.code = data.code;
+    error.retryAfter = Number(data.retryAfter) || 0;
     if (response.status === 401) window.dispatchEvent(new Event('session-expired'));
     throw error;
   }
@@ -136,3 +140,31 @@ export function dismissOnBackdrop(dialog, canClose = () => true) {
   });
 }
 
+
+// A bottom sheet that asks the user to confirm a destructive action.
+export function confirmSheet(root, { title, message, confirm }) {
+  return new Promise(resolve => {
+    root.insertAdjacentHTML('beforeend', `<dialog class="sheet" id="confirm-dialog"><div class="sheet-inner">
+      <div class="sheet-title"><h2>${esc(title)}</h2></div>
+      <p class="confirm-message">${esc(message)}</p>
+      <div class="confirm-actions">
+        <button type="button" class="button secondary" data-answer="no">Cancel</button>
+        <button type="button" class="button danger" data-answer="yes">${esc(confirm)}</button>
+      </div>
+    </div></dialog>`);
+    const dialog = root.querySelector('#confirm-dialog');
+    let answer = false;
+    dialog.addEventListener('click', event => {
+      const choice = event.target.closest('[data-answer]');
+      if (!choice) return;
+      answer = choice.dataset.answer === 'yes';
+      dialog.close();
+    });
+    dismissOnBackdrop(dialog);
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(answer);
+    }, { once: true });
+    dialog.showModal();
+  });
+}

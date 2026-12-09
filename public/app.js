@@ -1,3 +1,4 @@
+import * as queue from './queue.js';
 import { api, artwork, brand, busy, dismissOnBackdrop, esc, focusHeading, icon, initials, setStatus } from './ui.js';
 
 const root = document.querySelector('#app');
@@ -25,6 +26,7 @@ function screen(name, markup, onLeave = () => {}) {
 }
 
 function login(message = '') {
+  queue.stop();
   staff = null;
   contacts = [];
   query = '';
@@ -61,6 +63,7 @@ function login(message = '') {
       ({ staff } = await api('session', {
         method: 'POST', body: useDemo ? { demo: true } : { phone: form.elements.phone.value }
       }));
+      queue.start(staff.id);
       openList(true);
     } catch (error) {
       if (current === 'login') setStatus(root.querySelector('#login-error'), error.message);
@@ -129,19 +132,80 @@ async function loadContacts() {
   updateList();
 }
 
+let pendingUrls = [];
+let leaveList = () => {};
+let pendingRender = 0;
+
+function pendingState(item) {
+  if (queue.isReading(item.id)) return ['reading', '<span class="spinner"></span>Reading card…'];
+  if (item.status === 'ready') return ['ready', 'Ready to review'];
+  if (item.status === 'failed') return ['failed', 'Couldn’t read · tap to fix'];
+  return ['waiting', navigator.onLine ? 'Waiting to read' : 'Waiting for connection'];
+}
+
+async function renderPending() {
+  const version = ++pendingRender;
+  const items = staff ? await queue.list(staff.id) : [];
+  const holder = root.querySelector('#pending');
+  if (version !== pendingRender || !holder || current !== 'list') return;
+  const urls = items.map(item => URL.createObjectURL(item.front));
+  pendingUrls.forEach(url => URL.revokeObjectURL(url));
+  pendingUrls = urls;
+  holder.hidden = !items.length;
+  holder.innerHTML = items.length ? `<div class="list-heading"><h2>To review <span class="count">${items.length}</span></h2>
+    <span class="pending-note">Saved on this phone</span></div>
+    <ul class="pending-list">${items.map((item, index) => {
+      const [kind, label] = pendingState(item);
+      const contact = item.draft?.contact ?? item.contact ?? {};
+      const title = contact.name || contact.company || 'New card';
+      return `<li class="pending-item"><button type="button" class="pending-row" data-pending="${esc(item.id)}">
+        <img class="pending-thumb" src="${esc(urls[index])}" alt="">
+        <span class="contact-text"><strong>${esc(title)}</strong>
+          <span class="pending-state state-${kind}">${label}</span></span>
+      </button><button type="button" class="pending-delete" data-delete="${esc(item.id)}" aria-label="Delete ${esc(title)}">${icon('trash')}</button></li>`;
+    }).join('')}</ul>` : '';
+}
+
+let toastTimer;
+// Delete straight away and offer Undo for a few seconds: quick at a busy event, safe against a slip.
+async function deletePending(id) {
+  const item = await queue.get(id);
+  if (!item) return;
+  await queue.remove(id);
+  const toast = root.querySelector('.toast');
+  if (!toast) return;
+  clearTimeout(toastTimer);
+  const name = (item.draft?.contact ?? item.contact)?.name;
+  toast.innerHTML = `<span>${esc(name ? `${name} deleted` : 'Card deleted')}</span><button type="button" class="toast-action">Undo</button>`;
+  toast.hidden = false;
+  toast.querySelector('.toast-action').addEventListener('click', async () => {
+    clearTimeout(toastTimer);
+    toast.hidden = true;
+    await queue.restore(item);
+    queue.drain();
+  }, { once: true });
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 6000);
+}
+
+function prefetch() {
+  const load = () => Object.values(modules).forEach(loader => loader().catch(() => {}));
+  if ('requestIdleCallback' in window) requestIdleCallback(load, { timeout: 2500 });
+  else setTimeout(load, 1200);
+}
+
 function openList(refresh = false, notice = '') {
   screen('list', `<header class="home-header">${brand}
     <button id="profile" class="profile-avatar" type="button" aria-label="Account for ${esc(staff.name)}">${esc(initials(staff.name))}</button></header>
   <main class="home">
-    <div class="page-heading">
-      <p class="event-name">${icon('calendar')}${esc(staff.event || 'Webingo Events')}${config.demo ? '<span class="demo-chip">Demo</span>' : ''}</p>
-      <h1>Event contacts</h1>
-    </div>
     <section class="scan-hero">
       ${artwork}
-      <div class="scan-content"><h2>Scan a business card</h2><p>Add a contact from a card.</p>
-      <button class="button primary" id="scan-card" type="button">${icon('scan')} Scan card</button></div>
+      <div class="scan-content">
+        <h1>Scan a card</h1>
+        <p>Snap it now, review the details later.</p>
+      </div>
+      <button class="button scan-cta" id="scan-card" type="button">${icon('scan')} Scan card</button>
     </section>
+    <section id="pending" class="pending" hidden></section>
     <div class="list-heading"><h2>Attendees <span id="contact-count" class="count"></span></h2></div>
     <label class="search-field">${icon('search')}<input id="search" type="search" aria-label="Search attendees" placeholder="Search name, company or number" value="${esc(query)}"></label>
     <div id="contact-results" aria-live="polite"></div>
@@ -150,14 +214,15 @@ function openList(refresh = false, notice = '') {
   <dialog id="account-dialog" class="sheet"><div class="sheet-inner">
     <div class="sheet-title"><h2>Your account</h2><button class="icon-button" id="close-account" type="button" aria-label="Close">${icon('close')}</button></div>
     <p class="account-name"><strong>${esc(staff.name)}</strong><br>${esc(staff.phone)}</p>
-  </div></dialog>`);
+  </div></dialog>`, () => leaveList());
   const dialog = root.querySelector('#account-dialog');
   root.querySelector('#profile').addEventListener('click', () => dialog.showModal());
   root.querySelector('#close-account').addEventListener('click', () => dialog.close());
   dismissOnBackdrop(dialog);
   if (notice) {
     const toast = root.querySelector('.toast');
-    setTimeout(() => { toast.hidden = true; }, 3200);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 3200);
   }
   root.querySelector('#search').addEventListener('input', event => {
     query = event.target.value;
@@ -170,6 +235,29 @@ function openList(refresh = false, notice = '') {
   });
   const scan = root.querySelector('#scan-card');
   scan.addEventListener('click', () => openModule('capture', {}, scan));
+  root.querySelector('#pending').addEventListener('click', async event => {
+    const remove = event.target.closest('[data-delete]');
+    if (remove) return deletePending(remove.dataset.delete);
+    const id = event.target.closest('[data-pending]')?.dataset.pending;
+    if (id) openModule('editor', { queueId: id });
+  });
+  const pendingVersion = change;
+  const unsubscribe = queue.subscribe(() => { if (pendingVersion === change) renderPending(); });
+  const stopPending = () => {
+    unsubscribe();
+    pendingUrls.forEach(url => URL.revokeObjectURL(url));
+    pendingUrls = [];
+  };
+  window.addEventListener('online', renderPending);
+  window.addEventListener('offline', renderPending);
+  leaveList = () => {
+    stopPending();
+    window.removeEventListener('online', renderPending);
+    window.removeEventListener('offline', renderPending);
+  };
+  renderPending();
+  queue.drain();
+  prefetch();
   if (refresh) loadContacts();
   else {
     updateList();
@@ -180,7 +268,8 @@ function openList(refresh = false, notice = '') {
 const modules = {
   capture: () => import('./capture.js'),
   editor: () => import('./editor.js'),
-  contact: () => import('./contact.js')
+  contact: () => import('./contact.js'),
+  voice: () => import('./voice.js')
 };
 
 async function openModule(name, options, trigger) {
@@ -189,9 +278,10 @@ async function openModule(name, options, trigger) {
   try {
     const module = await modules[name]();
     if (version !== change) return;
-    module.open({
+    await module.open({
       root, screen, back: notice => openList(false, notice), config, staff, options,
-      edit: data => openModule('editor', data),
+      current: () => version === change,
+      review: queueId => openModule('editor', { queueId }),
       capture: data => openModule('capture', data),
       detail: (contact, notice) => openModule('contact', { contact, notice }),
       saved: contact => {
@@ -218,7 +308,10 @@ async function start() {
   try {
     config = await api('session');
     staff = config.staff;
-    if (staff) openList(true);
+    if (staff) {
+      queue.start(staff.id);
+      openList(true);
+    }
     else login();
   } catch (error) {
     screen('error', `<main class="unsupported-inner">${brand}<h1>Couldn’t open Webingo</h1>
