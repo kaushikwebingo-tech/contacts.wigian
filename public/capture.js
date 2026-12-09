@@ -18,24 +18,16 @@ async function compress(source, width, height, x = 0, y = 0) {
   return { blob, data: await base64(blob) };
 }
 
-function captureFrame(video, guide, corners) {
+function captureFrame(video, corners) {
   const frame = visibleVideo(video);
-  let left, right, top, bottom;
-  if (corners) {
-    const xs = corners.map(point => point.x);
-    const ys = corners.map(point => point.y);
-    left = Math.max(0, Math.min(...xs) - .035);
-    right = Math.min(1, Math.max(...xs) + .035);
-    top = Math.max(0, Math.min(...ys) - .035);
-    bottom = Math.min(1, Math.max(...ys) + .035);
-  } else {
-    const preview = video.getBoundingClientRect();
-    const crop = guide.getBoundingClientRect();
-    left = (crop.left - preview.left) / preview.width;
-    right = (crop.right - preview.left) / preview.width;
-    top = (crop.top - preview.top) / preview.height;
-    bottom = (crop.bottom - preview.top) / preview.height;
-  }
+  if (!corners) return compress(video, frame.width, frame.height, frame.x, frame.y);
+
+  const xs = corners.map(point => point.x);
+  const ys = corners.map(point => point.y);
+  const left = Math.max(0, Math.min(...xs) - .035);
+  const right = Math.min(1, Math.max(...xs) + .035);
+  const top = Math.max(0, Math.min(...ys) - .035);
+  const bottom = Math.min(1, Math.max(...ys) + .035);
   return compress(video, (right - left) * frame.width, (bottom - top) * frame.height,
     frame.x + left * frame.width, frame.y + top * frame.height);
 }
@@ -68,7 +60,7 @@ async function prepareFile(file) {
 }
 
 export function open(context) {
-  const { root, screen, back, edit, options, config } = context;
+  const { root, screen, back, edit, options } = context;
   const scan = options.scan ?? { side: 0, photos: [null, null] };
   let stream;
   let controller;
@@ -78,13 +70,17 @@ export function open(context) {
   let retaking = null;
   let active = true;
 
-  function clearFrame() {
-    active = false;
-    controller?.abort();
+  function stopCamera() {
     tracker?.stop();
     tracker = null;
     stream?.getTracks().forEach(track => track.stop());
     stream = null;
+  }
+
+  function clearFrame() {
+    active = false;
+    controller?.abort();
+    stopCamera();
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = null;
   }
@@ -108,7 +104,7 @@ export function open(context) {
       <p class="flow-hint" id="camera-hint">${photo ? 'Check that the text is sharp and the entire card is visible.' : 'Place the card on a flat surface and fit it inside the frame.'}</p>
       <div class="camera-frame" id="camera-frame">
         ${photo ? `<img src="${esc(url)}" alt="${side} of the business card">` : `
-          <video id="camera-video" playsinline muted hidden></video>
+          <video id="camera-video" autoplay playsinline muted hidden></video>
           <div class="camera-placeholder" id="camera-placeholder">${icon('scan')}</div>
           <div class="viewfinder" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
           <svg class="card-outline" viewBox="0 0 224 162" preserveAspectRatio="none" aria-hidden="true" hidden>
@@ -128,7 +124,6 @@ export function open(context) {
       <div class="capture-alternatives">
         ${retaking !== null ? '<button class="text-button" id="cancel-retake" type="button">Keep previous photo</button>' : ''}
         <button class="text-button" id="manual" type="button">${scan.draft ? 'Return to preview' : 'Enter details manually'}</button>
-        ${config.demo && scan.side === 0 && !photo && retaking === null ? '<button class="text-button" id="sample" type="button">Use sample card</button>' : ''}
       </div>
     </main>`, clearFrame);
     active = true;
@@ -152,14 +147,16 @@ export function open(context) {
       };
     };
 
-    async function readCard(button, sample = false) {
+    async function readCard(button) {
+      if (processing) return;
+      pausePreview();
       const done = lock(button, 'Reading card…');
       controller = new AbortController();
       setStatus(status, 'Reading the card and arranging its details…', 'info');
       try {
         const { contact } = await api('extract', {
           method: 'POST',
-          body: sample ? { sample: true } : { front: scan.photos[0].data, back: scan.photos[1]?.data },
+          body: { front: scan.photos[0].data, back: scan.photos[1]?.data },
           signal: controller.signal
         });
         if (present()) {
@@ -213,14 +210,79 @@ export function open(context) {
     root.querySelector('#retake')?.addEventListener('click', () => {
       retaking = scan.side;
       render();
-      root.querySelector('#camera').focus();
     });
 
     const camera = root.querySelector('#camera');
+    const video = root.querySelector('#camera-video');
+    const placeholder = root.querySelector('#camera-placeholder');
+    const hint = root.querySelector('#camera-hint');
     const native = root.querySelector('#native-camera');
     const photoInput = root.querySelector('#photo-file');
     const picker = root.querySelector('#choose-photo');
     let nativeOnly = !navigator.mediaDevices?.getUserMedia;
+    let opening = false;
+
+    function cameraLabel(text) {
+      camera.innerHTML = `${icon('camera')} ${text}`;
+    }
+
+    function pausePreview() {
+      if (!video) return;
+      stopCamera();
+      video.srcObject = null;
+      video.hidden = true;
+      placeholder.hidden = false;
+      root.querySelector('.card-outline').setAttribute('hidden', '');
+      hint.textContent = 'Place the card on a flat surface and fit it inside the frame.';
+      if (!opening) cameraLabel(nativeOnly ? 'Use phone camera' : 'Open camera');
+    }
+
+    async function openCamera() {
+      if (opening || processing) return;
+      if (nativeOnly) {
+        cameraLabel('Use phone camera');
+        setStatus(status, 'Use your phone camera or choose an existing photo.', 'info');
+        return;
+      }
+      opening = true;
+      const done = busy(camera, 'Opening camera…');
+      try {
+        const acquired = await navigator.mediaDevices.getUserMedia({
+          audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+        });
+        if (!present() || processing) {
+          acquired.getTracks().forEach(track => track.stop());
+          return;
+        }
+        stream = acquired;
+        acquired.getVideoTracks()[0]?.addEventListener('ended', () => {
+          if (!present() || stream !== acquired) return;
+          pausePreview();
+          setStatus(status, 'The camera stopped. Open it again or choose a photo.', 'info');
+        }, { once: true });
+        video.muted = true;
+        video.srcObject = stream;
+        video.hidden = false;
+        await video.play();
+        if (!present() || stream !== acquired) return;
+        placeholder.hidden = true;
+        hint.textContent = 'Fit the card inside the guide. You can take a photo at any time.';
+        tracker = trackCard(video, root.querySelector('.card-outline'), hint);
+        setStatus(status, '');
+      } catch (error) {
+        if (!present() || processing) return;
+        nativeOnly = true;
+        pausePreview();
+        setStatus(status, error.name === 'NotAllowedError'
+          ? 'Camera access is blocked. Allow it in your browser settings or choose a photo.'
+          : 'Camera preview is unavailable. Use your phone camera or choose a photo.', 'info');
+      } finally {
+        opening = false;
+        done();
+        if (present()) cameraLabel(stream ? 'Take photo' : nativeOnly ? 'Use phone camera' : 'Open camera');
+      }
+    }
+
     picker?.addEventListener('click', () => photoInput.click());
     [native, photoInput].forEach(input => input.addEventListener('change', () => {
       const file = input.files?.[0];
@@ -228,42 +290,13 @@ export function open(context) {
       if (file) savePhoto(() => prepareFile(file), input === native ? camera : picker);
     }));
 
-    camera?.addEventListener('click', async () => {
-      const video = root.querySelector('#camera-video');
-      if (stream) {
-        return savePhoto(() => captureFrame(video, root.querySelector('.viewfinder'), tracker?.corners()), camera);
-      }
+    camera?.addEventListener('click', () => {
+      if (processing || opening) return;
+      if (stream) return savePhoto(() => captureFrame(video, tracker?.corners()), camera);
       if (nativeOnly) return native.click();
-      const done = lock(camera, 'Opening camera…');
-      try {
-        const acquired = await navigator.mediaDevices.getUserMedia({
-          audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
-        });
-        if (!present()) return acquired.getTracks().forEach(track => track.stop());
-        stream = acquired;
-        video.srcObject = stream;
-        await video.play();
-        if (!present()) return;
-        video.hidden = false;
-        root.querySelector('#camera-placeholder').hidden = true;
-        const hint = root.querySelector('#camera-hint');
-        hint.textContent = 'Fit the card inside the guide. You can take a photo at any time.';
-        tracker = trackCard(video, root.querySelector('.card-outline'), hint);
-        setStatus(status, '');
-      } catch {
-        if (!present()) return;
-        stream?.getTracks().forEach(track => track.stop());
-        stream = null;
-        nativeOnly = true;
-        setStatus(status, 'Tap Use phone camera or choose an existing photo.', 'info');
-      } finally {
-        done();
-        if (present() && stream) camera.innerHTML = `${icon('camera')} Take photo`;
-        else if (present() && nativeOnly) camera.innerHTML = `${icon('camera')} Use phone camera`;
-      }
+      openCamera();
     });
-
-    root.querySelector('#sample')?.addEventListener('click', event => readCard(event.currentTarget, true));
+    if (camera) openCamera();
     root.querySelector('#manual').addEventListener('click', () => edit(scan.draft ?? { scan, contact: {} }));
   }
 

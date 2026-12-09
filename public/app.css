@@ -197,9 +197,16 @@ input::placeholder, textarea::placeholder { color: #5b6481; }
 .edit-row { display: flex; align-items: flex-start; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
 .edit-row-fields { min-width: 0; flex: 1; display: grid; gap: 7px; }
 .row-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
-.phone-row-fields { display: flex; gap: 7px; align-items: center; }
+.phone-row-fields { display: flex; gap: 7px; align-items: flex-end; }
+.phone-row-fields .edit-value { flex: 1; }
 .phone-action:empty { display: none; }
 .phone-action { flex: 0 0 auto; }
+.edit-value { display: grid; gap: 4px; min-width: 0; }
+.edit-value > span, .edit-hint { color: var(--muted); font-size: .83rem; }
+.edit-hint { margin-top: -5px; }
+.add-details-options { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.add-details-options .button { min-height: 44px; padding: 6px 9px; font-size: .86rem; }
+.add-details-options .icon { width: 16px; height: 16px; }
 .remove-row { background: transparent; border-color: transparent; }
 .remove-row .icon { width: 17px; height: 17px; }
 .field { display: block; margin-block: 10px; }

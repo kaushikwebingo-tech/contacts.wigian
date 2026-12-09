@@ -2,7 +2,6 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { demoContacts } from './contacts.mjs';
 
 const DAY_SECONDS = 86_400;
 const SESSION_SECONDS = 365 * DAY_SECONDS;
@@ -18,7 +17,6 @@ export function createStore(path) {
     CREATE TABLE IF NOT EXISTS sessions (
       token TEXT PRIMARY KEY, staff TEXT NOT NULL, expires INTEGER NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS demo_seed (owner TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS contacts (
       id TEXT PRIMARY KEY, owner TEXT NOT NULL, created TEXT NOT NULL,
       data TEXT NOT NULL, request_key TEXT NOT NULL, audio BLOB, audio_type TEXT,
@@ -65,33 +63,17 @@ export function createStore(path) {
     if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(hash(token));
   }
 
-  function seed(owner) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const result = db.prepare('INSERT OR IGNORE INTO demo_seed VALUES (?)').run(owner);
-      if (result.changes) demoContacts.forEach((entry, index) => {
-        const created = new Date(Date.now() - (index + 1) * 15 * 60_000).toISOString();
-        db.prepare('INSERT INTO contacts (id, owner, created, data, request_key) VALUES (?, ?, ?, ?, ?)')
-          .run(randomUUID(), owner, created, JSON.stringify(entry), `seed-${index}`);
-      });
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
-  }
-
   function materialize(row) {
     return row && { ...JSON.parse(row.data), id: row.id, created: row.created, hasAudio: Boolean(row.audio_type) };
   }
 
   function list(owner) {
-    return db.prepare('SELECT id, created, data, audio_type FROM contacts WHERE owner = ? ORDER BY created DESC, id')
+    return db.prepare("SELECT id, created, data, audio_type FROM contacts WHERE owner = ? AND request_key NOT GLOB 'seed-*' ORDER BY created DESC, id")
       .all(owner).map(materialize);
   }
 
   function get(owner, id) {
-    return materialize(db.prepare('SELECT id, created, data, audio_type FROM contacts WHERE owner = ? AND id = ?').get(owner, id));
+    return materialize(db.prepare("SELECT id, created, data, audio_type FROM contacts WHERE owner = ? AND id = ? AND request_key NOT GLOB 'seed-*'").get(owner, id));
   }
 
   function save(owner, contact, requestKey, voice) {
@@ -104,7 +86,7 @@ export function createStore(path) {
   }
 
   function audio(owner, id) {
-    return db.prepare('SELECT audio, audio_type FROM contacts WHERE owner = ? AND id = ?').get(owner, id);
+    return db.prepare("SELECT audio, audio_type FROM contacts WHERE owner = ? AND id = ? AND request_key NOT GLOB 'seed-*'").get(owner, id);
   }
 
   function readMediaSave(owner, key) {
@@ -157,7 +139,7 @@ export function createStore(path) {
       .run(state, Date.now(), owner, id, phone, template);
   }
 
-  return { close: () => db.close(), createSession, session, renewSession, clearSession, seed, list, get, save, audio,
+  return { close: () => db.close(), createSession, session, renewSession, clearSession, list, get, save, audio,
     readMediaSave, startMediaSave, keepMedia, linkMedia, contactMedia, contactMediaList,
     beginMessage, finishMessage, sessionSeconds: SESSION_SECONDS };
 }

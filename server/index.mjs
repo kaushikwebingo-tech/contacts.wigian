@@ -48,6 +48,7 @@ export function createApp({
   imageKit = createImageKit()
 } = {}) {
   const production = mode === 'production';
+  const demo = !production && process.env.BUSINESS_API_PREVIEW !== '1';
   if (!['demo', 'production'].includes(mode)) throw new Error('APP_MODE must be demo or production.');
   if (production && (!origin?.startsWith('https://') || (proxyKey?.length ?? 0) < 32)) {
     throw new Error('Production requires an HTTPS APP_ORIGIN and a STAFF_PROXY_KEY of at least 32 characters.');
@@ -56,7 +57,7 @@ export function createApp({
   const business = businessApi ?? createBusinessApi(production, store);
   const media = createContactMedia({ mode, store, business, imageKit });
   const limit = createRateLimiter();
-  const extract = createExtractor(production);
+  const extractCard = createExtractor();
   const messenger = createMessenger(production);
   const setSession = (res, token) => res.setHeader('Set-Cookie',
     `webingo_session=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${store.sessionSeconds}${production ? '; Secure' : ''}`);
@@ -83,12 +84,12 @@ export function createApp({
       setSession(res, token);
     }
     if (route === '/api/session' && req.method === 'GET') {
-      return json(res, 200, { staff: authorized ? staff : null, demo: !production, media: media.enabled, messaging: messenger.info });
+      return json(res, 200, { staff: authorized ? staff : null, demo, media: media.enabled, messaging: messenger.info });
     }
     if (route === '/api/session' && req.method === 'POST') {
       limit(`login:${client}`, 30, 300_000);
       const body = await readJson(req);
-      const phone = signInPhone(!production && body.demo === true ? '+919876501000' : body.phone);
+      const phone = signInPhone(demo && body.demo === true ? '+919876501000' : body.phone);
       if (production && phone !== trustedPhone) throw new HttpError(403, 'Use the mobile number on your staff account.');
       const profile = await business.profile(phone);
       const name = typeof profile?.name === 'string' ? profile.name.trim() : '';
@@ -144,7 +145,7 @@ export function createApp({
     if (route === '/api/extract' && req.method === 'POST') {
       limit(`extract:${staff.id}`, 25, 300_000);
       const body = await readJson(req, 2_850_000);
-      return json(res, 200, { contact: await extract(body) });
+      return json(res, 200, { contact: await extractCard(body) });
     }
     throw new HttpError(404, 'This action is unavailable.');
   }

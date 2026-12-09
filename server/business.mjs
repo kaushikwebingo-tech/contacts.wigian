@@ -131,7 +131,6 @@ export function createBusinessApi(production, store, { env = process.env, fetche
     profile(phone) {
       const name = demoStaff.get(phone);
       if (!name) return null;
-      store.seed(phone);
       return { id: phone, name, event: 'Webingo Events' };
     },
     list: staff => store.list(staff.id),

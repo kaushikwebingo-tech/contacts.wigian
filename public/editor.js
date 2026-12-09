@@ -8,6 +8,11 @@ const sections = [
   { key: 'extras', title: 'Other details', add: 'field', icon: 'note', max: 30, multi: true }
 ];
 
+const identityFields = [
+  { key: 'role', label: 'Job title' },
+  { key: 'company', label: 'Company' }
+];
+
 const phoneTypes = [
   ['unknown', 'Auto detect'], ['mobile', 'Mobile'], ['landline', 'Landline'], ['fax', 'Fax']
 ];
@@ -16,25 +21,28 @@ function row(section, value = '', index = 0) {
   let fields;
   if (section.key === 'phones') {
     fields = `<div class="phone-row-fields">
-      <input type="tel" data-field="number" aria-label="Phone number" placeholder="+91 98765 43210" maxlength="80" value="${esc(value?.number)}">
+      <label class="edit-value"><span>Phone number</span><input type="tel" data-field="number" maxlength="80" value="${esc(value?.number)}"></label>
       <span class="phone-action">${phoneAction(value, index)}</span></div>
       <div class="row-fields">
-        <input data-field="label" aria-label="Phone label" placeholder="Label, e.g. Office" maxlength="80" value="${esc(value?.label)}">
-        <select data-field="type" aria-label="Phone type">${phoneTypes.map(([type, label]) =>
-          `<option value="${type}" ${type === (value?.type || 'unknown') ? 'selected' : ''}>${label}</option>`).join('')}</select>
+        <label class="edit-value"><span>Phone label</span><input data-field="label" maxlength="80" value="${esc(value?.label)}"></label>
+        <label class="edit-value"><span>Phone type</span><select data-field="type">${phoneTypes.map(([type, label]) =>
+          `<option value="${type}" ${type === (value?.type || 'unknown') ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
       </div>`;
   } else if (section.multi) {
-    fields = `<input data-field="label" aria-label="${esc(section.add)} label" placeholder="${section.key === 'addresses' ? 'Label, e.g. Head office' : 'Label, e.g. Instagram'}" maxlength="80" value="${esc(value?.label)}">
-      <textarea data-field="value" aria-label="${esc(section.add)}" placeholder="${section.key === 'addresses' ? 'Street, city and postal code' : 'Value'}" maxlength="500" rows="2">${esc(value?.value)}</textarea>`;
+    const address = section.key === 'addresses';
+    fields = `<label class="edit-value"><span>${address ? 'Address label' : 'Field name'}</span>
+      <input data-field="label" maxlength="80" value="${esc(value?.label)}"></label>
+      <label class="edit-value"><span>${address ? 'Address' : 'Field value'}</span>
+      <textarea data-field="value" aria-label="${address ? 'Address' : 'Field value'}" maxlength="500" rows="2">${esc(value?.value)}</textarea></label>`;
   } else {
-    fields = `<input type="text" inputmode="${section.type === 'email' ? 'email' : 'url'}" data-field="value" aria-label="${esc(section.add)}" placeholder="${section.key === 'emails' ? 'name@company.com' : 'company.com'}" maxlength="${section.key === 'emails' ? 254 : 300}" value="${esc(value)}">`;
+    fields = `<input type="text" inputmode="${section.type === 'email' ? 'email' : 'url'}" data-field="value" aria-label="${esc(section.add)}" maxlength="${section.key === 'emails' ? 254 : 300}" value="${esc(value)}">`;
   }
   return `<div class="edit-row"><div class="edit-row-fields">${fields}</div>
     <button class="icon-button remove-row" type="button" data-remove aria-label="Remove ${esc(section.add)}">${icon('close')}</button></div>`;
 }
 
 function formSection(section, values) {
-  return `<section class="edit-section" data-section="${section.key}">
+  return `<section class="edit-section" data-section="${section.key}" ${values.length ? '' : 'hidden'}>
     <div class="edit-heading"><h2>${icon(section.icon)}${esc(section.title)}</h2>
     <button type="button" class="text-button add-row" data-add="${section.key}" aria-label="Add ${esc(section.add)}" ${values.length >= section.max ? 'disabled' : ''}>${icon('plus')} Add</button></div>
     <div class="edit-rows">${values.map((value, index) => row(section, value, index)).join('')}</div>
@@ -55,6 +63,11 @@ export function open(context) {
   let sending = false;
   let committed;
   let saveSnapshot = options.snapshot;
+  const missingFields = [
+    ...identityFields.map(field => ({ key: field.key, label: field.label, present: Boolean(initial[field.key]) })),
+    ...sections.map(section => ({ key: section.key, label: section.key === 'extras' ? 'Other field' : section.title,
+      present: Boolean(initial[section.key]?.length) }))
+  ];
   screen('editor', `${topBar('New contact', options.scan ? 'Back to card capture' : 'Back to attendees')}
     <main class="flow editor">
       <h1>Review contact</h1>
@@ -62,11 +75,17 @@ export function open(context) {
       <form id="contact-form">
         <section class="edit-section identity">
           <h2>${icon('person')}Contact details</h2>
-          <label class="field"><span>Full name</span><input name="name" autocomplete="off" required maxlength="160" value="${esc(initial.name)}"></label>
-          <label class="field"><span>Job title</span><input name="role" autocomplete="off" maxlength="160" value="${esc(initial.role)}"></label>
-          <label class="field"><span>Company</span><input name="company" autocomplete="off" maxlength="160" value="${esc(initial.company)}"></label>
+          <label class="field"><span>Full name</span><input name="name" autocomplete="off" required maxlength="160" aria-describedby="name-hint" value="${esc(initial.name)}"></label>
+          <p class="edit-hint" id="name-hint" ${initial.name ? 'hidden' : ''}>Enter the attendee’s name to save the contact.</p>
+          ${identityFields.map(({ key, label }) => `<label class="field" ${initial[key] ? '' : 'hidden'}>
+            <span>${label}</span><input name="${key}" autocomplete="off" maxlength="160" value="${esc(initial[key])}"></label>`).join('')}
         </section>
         ${sections.map(section => formSection(section, initial[section.key] ?? [])).join('')}
+        <section class="edit-section" id="more-details" ${missingFields.every(field => field.present) ? 'hidden' : ''}>
+          <h2>Add details</h2>
+          <div class="add-details-options">${missingFields.map(field => `<button class="button secondary" type="button"
+            data-reveal="${field.key}" ${field.present ? 'hidden' : ''}>${icon('plus')} ${field.label}</button>`).join('')}</div>
+        </section>
         <section class="edit-section">
           <h2>${icon('note')}Remarks</h2>
           <label class="field"><span>Note</span><textarea name="remark" placeholder="What did you discuss?" rows="3" maxlength="2000">${esc(initial.remark ?? options.scan?.draft?.contact?.remark)}</textarea></label>
@@ -86,7 +105,24 @@ export function open(context) {
   const form = root.querySelector('#contact-form');
   const status = root.querySelector('#save-status');
   const saveButton = root.querySelector('#save-contact');
+  const moreDetails = root.querySelector('#more-details');
   const phoneRows = () => [...form.querySelectorAll('[data-section="phones"] .edit-row')];
+
+  function showDetailOption(key, show) {
+    const option = moreDetails.querySelector(`[data-reveal="${key}"]`);
+    option.hidden = !show;
+    moreDetails.hidden = !moreDetails.querySelector('[data-reveal]:not([hidden])');
+    return option;
+  }
+
+  function addRow(section, group) {
+    const list = group.querySelector('.edit-rows');
+    if (list.children.length >= section.max) return;
+    list.insertAdjacentHTML('beforeend', row(section));
+    group.hidden = false;
+    list.lastElementChild.querySelector('input').focus();
+    group.querySelector('[data-add]').disabled = list.children.length >= section.max;
+  }
 
   function readRow(element, section) {
     const value = Object.fromEntries([...element.querySelectorAll('[data-field]')].map(field => [field.dataset.field, field.value]));
@@ -158,7 +194,7 @@ export function open(context) {
   let unfreezeDraft;
   function freezeDraft() {
     if (unfreezeDraft) return;
-    const controls = [...form.querySelectorAll('input, textarea, select, [data-add], [data-remove], #voice-note button, [data-whatsapp]')]
+    const controls = [...form.querySelectorAll('input, textarea, select, [data-add], [data-reveal], [data-remove], #voice-note button, [data-whatsapp]')]
       .filter(control => !control.disabled);
     controls.forEach(control => { control.disabled = true; });
     unfreezeDraft = () => {
@@ -224,10 +260,12 @@ export function open(context) {
     else if (recording) setStatus(status, 'Stop the voice recording first.', 'info');
   });
   form.addEventListener('input', event => {
+    if (event.target === form.elements.name) root.querySelector('#name-hint').hidden = Boolean(event.target.value.trim());
     if (event.target.closest('[data-section="phones"]')) inspect();
   });
   form.addEventListener('click', event => {
     const add = event.target.closest('[data-add]');
+    const reveal = event.target.closest('[data-reveal]');
     const remove = event.target.closest('[data-remove]');
     const message = event.target.closest('[data-whatsapp]');
     if (message) return send(Number(message.dataset.whatsapp), message);
@@ -237,13 +275,19 @@ export function open(context) {
       loadVoice(true).catch(() => setStatus(status, 'Couldn’t open the voice recorder.')).finally(done);
       return;
     }
+    if (reveal) {
+      const key = reveal.dataset.reveal;
+      showDetailOption(key, false);
+      const identity = form.elements.namedItem(key);
+      if (identity) {
+        identity.closest('label').hidden = false;
+        identity.focus();
+      } else {
+        addRow(sections.find(item => item.key === key), form.querySelector(`[data-section="${key}"]`));
+      }
+    }
     if (add) {
-      const section = sections.find(item => item.key === add.dataset.add);
-      const list = add.closest('.edit-section').querySelector('.edit-rows');
-      if (list.children.length >= section.max) return;
-      list.insertAdjacentHTML('beforeend', row(section));
-      list.lastElementChild.querySelector('input').focus();
-      add.disabled = list.children.length >= section.max;
+      addRow(sections.find(item => item.key === add.dataset.add), add.closest('.edit-section'));
     }
     if (remove) {
       const section = remove.closest('.edit-section');
@@ -251,7 +295,12 @@ export function open(context) {
       remove.closest('.edit-row').remove();
       const addButton = section.querySelector('[data-add]');
       addButton.disabled = false;
-      (next?.querySelector('input') ?? addButton).focus();
+      if (!section.querySelector('.edit-row')) {
+        section.hidden = true;
+        showDetailOption(section.dataset.section, true).focus();
+      } else {
+        (next?.querySelector('input') ?? addButton).focus();
+      }
       if (section.dataset.section === 'phones') inspect();
     }
   });

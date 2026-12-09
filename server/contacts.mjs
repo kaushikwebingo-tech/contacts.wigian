@@ -54,27 +54,3 @@ export function cleanContact(value, { requireName = false } = {}) {
     remark: text(input.remark, 2000)
   };
 }
-
-export const sampleCard = {
-  name: 'Mira Sen', role: 'Creative Director', company: 'Paper & Pine Studio',
-  phones: [
-    { label: 'Mobile', number: '+91 98765 01040', type: 'mobile' },
-    { label: 'Studio', number: '+91 33 4000 1040', type: 'landline' },
-    { label: 'Alternate', number: '+91 98100 01040', type: 'mobile' }
-  ],
-  addresses: [
-    { label: 'Studio', value: '24 Camac Street, Kolkata 700016' },
-    { label: 'Office', value: '18 Park Street, Kolkata 700016' }
-  ],
-  emails: ['mira@example.com'], websites: ['paperandpine.example'],
-  extras: [{ label: 'Instagram', value: '@paperandpine' }]
-};
-
-export const demoContacts = [
-  ['Ananya Rao', 'Founder', 'Form & Field', '+91 98765 01021'],
-  ['Vikram Mehta', 'Partnerships Lead', 'Northstar Ventures', '+91 98100 01022'],
-  ['Sana Kapoor', 'Brand Strategist', 'Goodkind Studio', '+91 98765 01023'],
-  ['Arjun Das', 'Co-founder', 'Offscript Labs', '+91 33 4000 1024']
-].map(([name, role, company, number]) => cleanContact({
-  name, role, company, phones: [{ label: role === 'Co-founder' ? 'Office' : 'Mobile', number }]
-}));

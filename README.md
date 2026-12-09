@@ -11,7 +11,7 @@ npm ci
 npm start
 ```
 
-Open `http://localhost:3000` in a phone-emulated browser tab and tap **Try the demo**. Use **Scan card** and **Use sample card** to review a card without a camera. The default demo uses synthetic extraction and records simulated sends locally. The SQLite file defaults to `data/webingo.sqlite`. Desktop and tablet tabs show the phone-only screen.
+Open `http://localhost:3000` in a phone-emulated browser tab and tap **Try the demo**. Use **Scan card** to open the camera or choose a photo. The local demo starts with an empty attendee list and records simulated sends locally. The SQLite file defaults to `data/webingo.sqlite`. Desktop and tablet tabs show the phone-only screen.
 
 For a physical phone, route the app through an HTTPS URL the phone can reach and set `APP_ORIGIN` to that origin. Camera and microphone APIs require a secure context. The app remembers the signed-in profile in the same browser with a rolling one-year cookie. The demo button signs in as Rishav Sadhu. To test another registered profile from a separate browser session, use `+919876501310` for Meera Das.
 
@@ -25,9 +25,9 @@ The Gemini adapter makes one structured request for both photos. The 11za adapte
 
 ## Live Gemini testing
 
-Add `GEMINI_API_KEY` and `GEMINI_PREVIEW=1` to the ignored local `.env` and restart the app. With this setting, **Read card** calls Gemini in demo mode. **Use sample card** still loads a synthetic fixture. The production app uses Gemini when its server-side key is configured. Set `GEMINI_MODEL` to override the default `gemini-3.1-flash-lite`.
+Set `GEMINI_API_KEY` in the server environment and restart the app. **Read card** calls Gemini with the captured or selected photos in both local and production modes. If the key is missing or no text is readable, the scanner offers a retry or manual entry. Set `GEMINI_MODEL` to override the default `gemini-3.1-flash-lite`.
 
-The red outline runs on the phone during its in-app live camera preview. Use a flat surface and contrasting background. Tap **Take photo** after the outline settles. The app crops with a margin around the detected card and uses the fixed guide when detection is uncertain. The device's native camera fallback and file picker use the photo supplied by the phone.
+Tap **Scan card** to start the live camera. The first visit may prompt for camera permission. The red outline runs on the phone during the live preview. Use a flat surface and contrasting background. Tap **Take photo** after the outline settles. The app crops with a margin around the detected card and captures the full visible preview when detection is uncertain. The device's native camera fallback and file picker use the photo supplied by the phone.
 
 Use synthetic cards for free-tier testing. Google's pricing page lists free-tier content as used to improve its products. For production contact data, review the service terms and configure the appropriate tier. [Gemini Flash-Lite pricing](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite#pricing) · [Gemini terms](https://ai.google.dev/gemini-api/terms)
 

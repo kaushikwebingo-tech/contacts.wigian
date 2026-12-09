@@ -288,7 +288,7 @@ These routes are already handled by the Webingo Node app. The frontend sends sam
 | `POST /api/session` | `{"phone":"+919876501000"}`. The local demo also accepts `{"demo":true}`. | `200` with `{"staff":{…}}` and a persistent HttpOnly cookie. The staff fields follow the profile fields above. |
 | `GET /api/contacts` | Cookie and no body. The server derives staff and event scope. | `200` with `{"contacts":[…]}`. Rows include `id`, `created` and the normalized editable contact fields. Media availability is exposed as `hasAudio` and optional `cardSides`. |
 | `POST /api/contacts` | `{contact, requestKey, photos?, voice?}`. `requestKey` is a UUID. `photos` is `{front, back?}` with base64 JPEGs. `voice` is `{type, data}` with a MIME type and base64 audio. | `200` with `{"contact":{…}}` using the same browser record shape as the list. The app sends the upstream `Idempotency-Key` based on `requestKey`. |
-| `POST /api/extract` | `{front, back?}` with base64 JPEGs. The local demo also accepts `{"sample":true}`. | `200` with `{"contact":{…}}` containing the normalized draft fields. |
+| `POST /api/extract` | `{front, back?}` with base64 JPEGs. | `200` with `{"contact":{…}}` containing the normalized draft fields. |
 | `POST /api/phones/inspect` | `{"phones":[{"label":"Mobile","number":"+91 98765 01040","type":"unknown"}]}`. | `200` with `{"phones":[…]}`. Each row includes classified `type`, `e164` and `extension`. |
 | `GET /api/contacts/{id}/media/{side}` | `side` is `front` or `back`. Optional `Range`. `HEAD` is supported. | JPEG bytes with `200` or `206` for a range. |
 | `GET /api/contacts/{id}/voice` | Optional `Range`. `HEAD` is supported. | WebM, MP4 or Ogg audio bytes with `200` or `206` for a range. |

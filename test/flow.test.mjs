@@ -31,10 +31,12 @@ test('demo saves and WhatsApp retries are idempotent and scoped to the signed-in
   const session = await (await fetchRoute('session', null, otherCookie)).json();
   assert.equal(session.staff.name, 'Meera Das');
   assert.equal((await fetchRoute('session', { phone: '+919876501311' })).status, 403);
-  const card = await (await fetchRoute('extract', { sample: true }, cookie)).json();
-  const input = { requestKey: randomUUID(), contact: card.contact };
-  assert.equal(card.contact.addresses.length, 2);
-  assert.deepEqual(card.contact.phones.map(item => item.type), ['mobile', 'landline', 'mobile']);
+  assert.deepEqual(await (await fetchRoute('contacts', null, cookie)).json(), { contacts: [] });
+  assert.equal((await fetchRoute('extract', { sample: true }, cookie)).status, 422);
+  const input = {
+    requestKey: randomUUID(),
+    contact: { name: 'Test Attendee', phones: [{ label: 'Mobile', number: '+919876501040' }] }
+  };
   const saves = await Promise.all([fetchRoute('contacts', input, cookie), fetchRoute('contacts', input, cookie)]);
   assert.ok(saves.every(response => response.ok));
   const [first, second] = await Promise.all(saves.map(response => response.json()));
@@ -50,7 +52,7 @@ test('demo saves and WhatsApp retries are idempotent and scoped to the signed-in
 
 test('Gemini receives both sides and 11za receives ordered template fields', async () => {
   const photo = '/9j/4A==';
-  const extractor = createExtractor(true, {
+  const extractor = createExtractor({
     env: { GEMINI_API_KEY: 'synthetic' },
     async fetcher(url, options) {
       assert.match(url, /gemini-3\.1-flash-lite:generateContent$/);
@@ -111,20 +113,32 @@ test('Gemini receives both sides and 11za receives ordered template fields', asy
   assert.deepEqual(previewPayload.buttonValue, ['https://webingo.in/', 'https://webingo.in/']);
 });
 
-test('local Gemini preview uses the configured model only for captured images and handles quota', async () => {
+test('extraction only returns fields read from a photo and never substitutes sample data', async () => {
+  const front = '/9j/4A==';
   let requests = 0;
-  const extractor = createExtractor(false, {
-    env: { GEMINI_API_KEY: 'synthetic', GEMINI_PREVIEW: '1', GEMINI_MODEL: 'gemini-custom' },
+  let result = { company: 'Card company', extras: [{ label: 'Member ID', value: '42' }] };
+  let providerStatus = 200;
+  const extractor = createExtractor({
+    env: { GEMINI_API_KEY: 'synthetic', GEMINI_MODEL: 'gemini-custom' },
     async fetcher(url) {
       requests++;
       assert.match(url, /gemini-custom:generateContent$/);
-      return new Response('', { status: 429 });
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(result) }] } }] },
+        { status: providerStatus });
     }
   });
-  assert.equal((await extractor({ sample: true })).name, 'Mira Sen');
+  await assert.rejects(extractor({ sample: true }), { status: 422 });
+  await assert.rejects(createExtractor({ env: {} })({ front }), { status: 503 });
   assert.equal(requests, 0);
-  await assert.rejects(extractor({ front: '/9j/4A==' }), { status: 429, code: 'gemini_quota' });
-  assert.equal(requests, 1);
+  assert.deepEqual(await extractor({ front }), {
+    name: '', role: '', company: 'Card company', phones: [], addresses: [], emails: [], websites: [],
+    extras: [{ label: 'Member ID', value: '42' }], remark: ''
+  });
+  result = {};
+  await assert.rejects(extractor({ front }), { status: 422 });
+  providerStatus = 429;
+  await assert.rejects(extractor({ front }), { status: 429, code: 'gemini_quota' });
+  assert.equal(requests, 3);
 });
 
 
@@ -164,4 +178,15 @@ test('staff sessions renew after time passes and keep the same profile', t => {
   assert.equal(store.renewSession(token, original), true);
   assert.deepEqual(store.session(token).staff, staff);
   assert.ok(store.session(token).expires > original.expires);
+});
+
+test('legacy seeded attendees stay hidden while saved contacts remain available', t => {
+  const store = createStore(':memory:');
+  t.after(() => store.close());
+  const owner = 'local-staff';
+  const seeded = store.save(owner, { name: 'Legacy sample' }, 'seed-0');
+  const saved = store.save(owner, { name: 'Reviewed contact' }, randomUUID());
+  assert.deepEqual(store.list(owner).map(contact => contact.id), [saved.id]);
+  assert.equal(store.get(owner, seeded.id), undefined);
+  assert.equal(store.get(owner, saved.id).name, 'Reviewed contact');
 });
